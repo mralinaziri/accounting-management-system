@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}تنظیمات هوش مصنوعی{% endblock %}
+{% block page_title %}تنظیمات هوش مصنوعی{% endblock %}
+{% block content %}
+<div class="grid" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:start">
+  <form method="post" class="card">
+    {% csrf_token %}
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">اتصال سازگار با OpenAI</h2>
+        <div class="card-sub">با OpenAI، OpenRouter، سرویس‌های واسط یا مدل محلی (Ollama/LM Studio) کار می‌کند.</div>
+      </div>
+      {% if profile.active %}<span class="badge badge-ok">فعال</span>{% endif %}
+    </div>
+    <div class="form-grid">{% include "ledger/_form.html" %}</div>
+    <div class="actions" style="margin-top:16px">
+      <button class="btn btn-primary" type="submit">ذخیره تنظیمات</button>
+      <button class="btn btn-soft" type="submit" name="save_and_test" value="1">ذخیره و تست اتصال</button>
+      <a class="btn" href="{% url 'ledger:selfheal' %}">چت عیب‌یاب و پشتیبان</a>
+      <a class="btn" href="{% url 'ledger:import_upload' %}">ورود عکس دفتر</a>
+      <a class="btn" href="{% url 'ledger:quick_entry' %}">ثبت سریع متنی</a>
+    </div>
+    <div class="alert alert-info" style="margin-top:16px">
+      <strong>راهنما:</strong>
+      Base URL را تا حدی وارد کنید که <span class="ltr">/chat/completions</span> قابل افزودن باشد؛ اگر آدرس کامل را وارد کنید هم پذیرفته می‌شود.<br>
+      برای خواندن عکس دفتر و رسید، مدل باید <strong>Vision / چندرسانه‌ای</strong> باشد (مثل gpt-4o، gpt-4o-mini، مدل‌های vision در OpenRouter یا llava در Ollama). اگر فیلد «مدل تصویری» خالی باشد، از مدل اصلی استفاده می‌شود.<br>
+      دستورالعمل تکمیلی برای اصطلاحات مغازه، نام همکاران و شکل نوشتن مبالغ استفاده می‌شود و در همه درخواست‌ها اضافه می‌گردد.<br>
+      <strong>ثبت صوتی:</strong> مرورگرهایی که Web Speech فارسی دارند بدون فراخوانی سرویس کار می‌کنند؛ در غیر این صورت صدا با مدل تبدیل گفتار (مثلاً whisper-1) به متن تبدیل می‌شود.
+    </div>
+  </form>
+
+  <div>
+    <div class="card">
+      <h2 class="card-title">وضعیت کلید API</h2>
+      {% if masked_key %}
+        <p>کلید ذخیره‌شده: <span class="ltr">{{ masked_key }}</span></p>
+        <p class="muted">کلید کامل هرگز نمایش داده یا در لاگ چاپ نمی‌شود. برای تغییر، کلید جدید را در فرم وارد کنید؛ خالی گذاشتن فیلد، کلید فعلی را نگه می‌دارد.</p>
+      {% else %}
+        <p class="muted">کلیدی ذخیره نشده است.</p>
+      {% endif %}
+      <p class="muted">برای مدل‌های محلی که کلید نمی‌خواهند، می‌توانید یک مقدار دلخواه مثل <span class="ltr">local</span> وارد کنید.</p>
+      <form method="post" action="{% url 'ledger:ai_test' %}" style="margin-top:10px">
+        {% csrf_token %}
+        <button class="btn btn-soft" type="submit" {% if not profile %}disabled{% endif %}>تست اتصال (متن و تصویر)</button>
+      </form>
+      <p class="muted" style="margin-top:8px">تست ممکن است تا ۳۰ ثانیه طول بکشد. خطای کلید، مدل بدون Vision، قطع اینترنت و Timeout به پیام فارسی تبدیل می‌شوند.</p>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 class="card-title">خلاصه اتصال فعلی</h2>
+      {% if profile %}
+        <p>Base URL: <span class="ltr">{{ profile.base_url }}</span><br>
+        مدل متنی: <span class="ltr">{{ profile.model }}</span><br>
+        مدل تصویری: <span class="ltr">{{ profile.vision_model_name }}</span><br>
+        مدل تبدیل گفتار: <span class="ltr">{{ profile.transcription_model|default:"—" }}</span><br>
+        کلید: <span class="ltr">{{ masked_key|default:"ثبت نشده" }}</span></p>
+      {% else %}
+        <p class="muted">پروفایلی ذخیره نشده است؛ Base URL، کلید API و نام مدل را در فرم وارد کنید.</p>
+      {% endif %}
+      <p class="muted">دکمه «ذخیره و تست اتصال» همین اطلاعات را ذخیره می‌کند و کارکرد واقعی متن و تصویر را بررسی می‌کند.</p>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 class="card-title">حریم خصوصی و محدودیت‌ها</h2>
+      <ul class="inline-list" style="flex-direction:column;gap:6px">
+        <li>متن و عکس برای پردازش به همان سرویسی فرستاده می‌شود که آدرس آن را وارد کرده‌اید.</li>
+        <li>برای داده حساس، مدل محلی روی همین کامپیوتر (Ollama / LM Studio) انتخاب کنید.</li>
+        <li>هیچ محاسبه مالی به هوش مصنوعی سپرده نمی‌شود؛ فقط استخراج و پیش‌نویس انجام می‌شود.</li>
+        <li>خروجی هوش مصنوعی تا تأیید شما در صفحه بازبینی، به دفتر اصلی اضافه نمی‌شود.</li>
+        <li>شماره کامل کارت، رمز و CVV2 نه از تصویر استخراج می‌شود و نه ذخیره می‌گردد.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}

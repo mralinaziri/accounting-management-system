@@ -1,0 +1,117 @@
+{% load ledger_tags %}
+<div class="copy {% if filled %}filled{% endif %}">
+  <div class="copy-inner">
+    <div class="invoice-head">
+      <div>
+        <div class="shop-name">{{ shop.store_name|default:"فروشگاه لوازم خانگی" }}</div>
+        <div class="shop-sub">فروش لوازم خانگی و لوازم برقی</div>
+        {% if shop.store_address %}<div class="shop-contact">{{ shop.store_address }}</div>{% endif %}
+        {% if shop.store_phone %}<div class="shop-contact">تلفن: <span class="ltr">{{ shop.store_phone }}</span></div>{% endif %}
+      </div>
+      <div class="invoice-title">
+        <strong>فاکتور فروش</strong>
+        <div>صورت‌حساب فروش</div>
+        {% if filled %}
+        <div>شماره: <b>{{ sale.pk }}</b></div>
+        <div>تاریخ: <b>{{ sale.sale_datetime|jalali }}</b></div>
+        <div>ساعت: <b>{{ sale.sale_datetime|clock }}</b></div>
+        {% else %}
+        <div>شماره: ................</div>
+        <div>تاریخ: ................</div>
+        <div>ساعت: ................</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="meta-line">
+      <span class="copy-label">{% if filled %}نسخه خریدار{% else %}نسخه فروشنده — خالی برای تکمیل دستی{% endif %}</span>
+      <span>{% if filled %}کد خرید: {{ sale.pk }}{% else %}کد خرید: ................{% endif %}</span>
+    </div>
+
+    <div class="buyer-box">
+      <div class="buyer-grid">
+        <div class="field-line wide"><b>نام خریدار:</b><span class="{% if not filled or not sale.customer.name %}empty{% endif %}">{% if filled %}{{ sale.customer.name }}{% endif %}</span></div>
+        <div class="field-line"><b>کد ملی:</b><span class="{% if not filled or not sale.customer.national_code %}empty{% endif %}">{% if filled %}{{ sale.customer.national_code }}{% endif %}</span></div>
+        <div class="field-line"><b>تلفن:</b><span class="{% if not filled or not sale.customer.phone %}empty{% endif %}">{% if filled %}{{ sale.customer.phone }}{% endif %}</span></div>
+        <div class="field-line wide"><b>آدرس:</b><span class="{% if not filled or not sale.customer.address %}empty{% endif %}">{% if filled %}{{ sale.customer.address }}{% endif %}</span></div>
+        <div class="field-line"><b>کد پستی:</b><span class="{% if not filled or not sale.customer.postal_code %}empty{% endif %}">{% if filled %}{{ sale.customer.postal_code }}{% endif %}</span></div>
+        <div class="field-line"><b>فروشنده:</b><span>{% if filled %}{{ sale.seller.name }}{% endif %}</span></div>
+      </div>
+    </div>
+
+    <table class="items">
+      <thead>
+        <tr>
+          <th class="num">#</th>
+          <th>شرح کالا / مدل</th>
+          <th class="count">تعداد</th>
+          <th class="price">قیمت واحد ({{ shop.get_currency_display }})</th>
+          <th class="discount">تخفیف</th>
+          <th class="sum">مبلغ کل ({{ shop.get_currency_display }})</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if filled %}
+          {% for item in sale.items.all %}
+            <tr>
+              <td>{{ forloop.counter }}</td>
+              <td class="desc">{{ item.product_name }}{% if item.model %} / {{ item.model }}{% endif %}{% if item.notes %}<br><small>{{ item.notes }}</small>{% endif %}</td>
+              <td>{{ item.quantity|floatformat:"-2" }}</td>
+              <td>{{ item.unit_price|toman }}</td>
+              <td>{{ item.discount_amount|toman }}</td>
+              <td>{{ item.line_total|toman }}</td>
+            </tr>
+          {% empty %}
+            <tr><td>۱</td><td class="desc">{{ sale.product_name }}{% if sale.model %} / {{ sale.model }}{% endif %}</td><td>۱</td><td>{{ sale.total_amount|toman }}</td><td></td><td>{{ sale.total_amount|toman }}</td></tr>
+            <tr><td>۲</td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>۳</td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>۴</td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>۵</td><td></td><td></td><td></td><td></td><td></td></tr>
+          {% endfor %}
+        {% else %}
+          <tr><td>۱</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>۲</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>۳</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>۴</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>۵</td><td></td><td></td><td></td><td></td><td></td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+
+    <div class="totals-row">
+      <div class="payment-box">
+        <b>نحوه پرداخت:</b>
+        <div class="checks">
+          <span class="check-item"><span class="check-box">{% if filled and sale.payment_type == 'cash' %}✓{% endif %}</span>نقدی</span>
+          <span class="check-item"><span class="check-box"></span>کارت‌خوان</span>
+          <span class="check-item"><span class="check-box"></span>کارت به کارت</span>
+          <span class="check-item"><span class="check-box"></span>چک</span>
+          <span class="check-item"><span class="check-box">{% if filled and sale.payment_type == 'installment' %}✓{% endif %}</span>اقساطی</span>
+        </div>
+        <div style="margin-top:1mm">توضیحات: {% if filled %}{{ sale.notes|default:"" }}{% endif %}</div>
+      </div>
+      <div class="totals-box">
+        <div class="line"><span>جمع اقلام:</span><b>{% if filled %}{{ sale.items_subtotal|toman }}{% endif %}</b></div>
+        <div class="line"><span>تخفیف فاکتور:</span><b>{% if filled %}{{ sale.invoice_discount|toman }}{% endif %}</b></div>
+        <div class="line"><span>مبلغ نهایی:</span><b>{% if filled %}{{ sale.total_amount|toman }}{% endif %}</b></div>
+        <div class="line"><span>پیش‌پرداخت:</span><b>{% if filled %}{{ sale.down_payment|toman }}{% endif %}</b></div>
+        <div class="line"><span>پرداخت‌شده:</span><b>{% if filled %}{{ sale.paid_amount|toman }}{% endif %}</b></div>
+        <div class="line"><span>مانده اقساط / بدهی:</span><b>{% if filled %}{{ sale.remaining_amount|toman }}{% endif %}</b></div>
+        <div class="line"><span>مبلغ قابل پرداخت:</span><b>{% if filled %}{{ sale.total_amount|toman }}{% endif %}</b></div>
+      </div>
+    </div>
+
+    <div class="words">مبلغ به حروف: {% if filled %}{{ sale.total_amount|money_words }}{% endif %}</div>
+
+    <div class="terms">
+      شرایط و ضوابط: این فاکتور بر مبنای مقررات صنف لوازم خانگی صادر شده است. سلامت ظاهری و فیزیکی کالا هنگام تحویل بررسی شود.
+      کالا تا ۷ روز در صورت سالم بودن پلمپ و بسته‌بندی، قابل بازگشت یا تعویض است. خدمات پس از فروش تابع شرایط کارت گارانتی است.
+      این فاکتور با مهر و امضای فروشنده معتبر است.
+    </div>
+
+    <div class="signatures">
+      <div class="signature"><b>امضای خریدار:</b></div>
+      <div class="signature"><b>مهر و امضای فروشنده:</b></div>
+    </div>
+  </div>
+</div>

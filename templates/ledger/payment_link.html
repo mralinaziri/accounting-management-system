@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="card" style="max-width:720px">
+  <p>پرداخت <strong>{{ payment.amount|toman }} {{ currency_label }}</strong> از <strong>{{ payment.customer.name }}</strong> در {{ payment.paid_at|jalali_datetime }}.</p>
+  <form method="post">
+    {% csrf_token %}
+    <div class="field">
+      <label for="sale">فروش مرتبط را انتخاب کنید</label>
+      <select name="sale" id="sale" required>
+        <option value="">انتخاب فروش…</option>
+        {% for sale in sales %}<option value="{{ sale.pk }}">#{{ sale.pk }} · {{ sale.product_name }} · {{ sale.total_amount|toman }} · {{ sale.sale_datetime|jalali }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="actions" style="margin-top:14px"><button class="btn btn-primary">اتصال پرداخت</button><a class="btn" href="{% url 'ledger:payment_list' %}">انصراف</a></div>
+  </form>
+</div>
+{% endblock %}

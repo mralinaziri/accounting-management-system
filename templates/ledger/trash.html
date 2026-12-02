@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}سطل بازیافت{% endblock %}
+{% block page_title %}سطل بازیافت{% endblock %}
+{% block content %}
+<div class="alert alert-info">
+  موارد حذف‌شده تا ۳۰ روز قابل بازگردانی هستند. حذف مشتری فقط وقتی مجاز است که فروش یا پرداخت نداشته باشد؛
+  برای مشتری تکراری از «ادغام مشتری» استفاده کنید.
+</div>
+<div class="card">
+  <div class="card-head">
+    <div><h2 class="card-title">موارد حذف‌شده</h2><div class="card-sub">{{ entries|length }} مورد</div></div>
+    <form method="post" action="{% url 'ledger:trash_purge' %}">{% csrf_token %}
+      <button class="btn btn-sm" type="submit">پاک کردن سابقه‌های منقضی</button>
+    </form>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>نوع</th><th>نام</th><th>تاریخ حذف</th><th>روز باقی‌مانده</th><th></th></tr></thead>
+    <tbody>
+    {% for entry in entries %}
+      <tr>
+        <td>{{ entry.get_entity_display }}</td>
+        <td>{{ entry.label }}</td>
+        <td>{{ entry.deleted_at|jalali_datetime }}</td>
+        <td>{% if entry.is_expired %}<span class="badge badge-danger">گذشته</span>{% else %}{{ entry.days_left }} روز{% endif %}</td>
+        <td class="table-actions">
+          {% if not entry.is_expired %}
+          <form method="post" action="{% url 'ledger:trash_restore' entry.pk %}" style="display:inline">{% csrf_token %}
+            <button class="btn btn-sm btn-soft" type="submit">بازگردانی</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="5" class="empty">سطل بازیافت خالی است.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

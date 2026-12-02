@@ -1,0 +1,99 @@
+{% load static ledger_tags %}
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}حساب‌درای شخصی{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  {% block head %}{% endblock %}
+</head>
+<body data-currency="{{ currency_label|default:'تومان' }}">
+<div class="layout">
+  <aside class="sidebar">
+    <a class="brand" href="{% url 'ledger:dashboard' %}">
+      <span class="brand-mark">ح</span>
+      <span><strong>{{ app_settings.store_name|default:"حساب‌درای شخصی" }}</strong><span>دفتر فروش، اقساط و پورسانت</span></span>
+    </a>
+    <nav aria-label="ناوبری اصلی">
+      <div class="nav-group">
+        <div class="nav-title">روزمره</div>
+        <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'ledger:dashboard' %}"><span class="nav-icon">◫</span>داشبورد</a>
+        <a class="nav-link {% if 'sale' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:sale_list' %}"><span class="nav-icon">⌂</span>فروش‌ها</a>
+        <a class="nav-link {% if 'payment' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:payment_list' %}"><span class="nav-icon">◈</span>پرداخت‌ها</a>
+        <a class="nav-link {% if 'followup' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:followup_queue' %}"><span class="nav-icon">☎</span>پیگیری وصول</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'installment_list' or request.resolver_match.url_name == 'reminder' %}active{% endif %}" href="{% url 'ledger:installment_list' %}"><span class="nav-icon">◷</span>اقساط مشتریان</a>
+        <a class="nav-link {% if 'my_installment' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:my_installment_list' %}"><span class="nav-icon">◑</span>اقساط من</a>
+        <a class="nav-link {% if 'cheque' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:cheque_list' %}"><span class="nav-icon">▤</span>چک‌های دریافتی</a>
+        <a class="nav-link {% if 'customer' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:customer_list' %}"><span class="nav-icon">☺</span>مشتریان</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'quick_entry' %}active{% endif %}" href="{% url 'ledger:quick_entry' %}"><span class="nav-icon">🎙️</span>ثبت صوتی / سریع</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'attention' %}active{% endif %}" href="{% url 'ledger:attention' %}"><span class="nav-icon">⚑</span>نیازمند رسیدگی</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'day_close' %}active{% endif %}" href="{% url 'ledger:day_close' %}"><span class="nav-icon">☾</span>بستن روز</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">مالی و گزارش</div>
+        <a class="nav-link {% if 'commission' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:commission_statement' %}"><span class="nav-icon">٪</span>پورسانت من</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'reports' %}active{% endif %}" href="{% url 'ledger:reports' %}"><span class="nav-icon">▤</span>گزارش‌ها</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'pos_reconciliation' %}active{% endif %}" href="{% url 'ledger:pos_reconciliation' %}"><span class="nav-icon">▣</span>ته‌حساب پوز</a>
+        <a class="nav-link {% if 'product' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:product_list' %}"><span class="nav-icon">▦</span>کالاها</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">هوشمند و داده</div>
+        <a class="nav-link {% if 'import' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'ledger:import_list' %}"><span class="nav-icon">▧</span>ورود از عکس</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'receipt_scan' %}active{% endif %}" href="{% url 'ledger:receipt_scan' %}"><span class="nav-icon">⌁</span>اسکن رسید</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'ai_settings' %}active{% endif %}" href="{% url 'ledger:ai_settings' %}"><span class="nav-icon">✦</span>تنظیمات AI</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'selfheal' %}active{% endif %}" href="{% url 'ledger:selfheal' %}"><span class="nav-icon">✚</span>چت عیب‌یاب</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'backup' %}active{% endif %}" href="{% url 'ledger:backup' %}"><span class="nav-icon">⇩</span>پشتیبان‌گیری</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'trash' %}active{% endif %}" href="{% url 'ledger:trash' %}"><span class="nav-icon">♻</span>سطل بازیافت</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'audit_log' %}active{% endif %}" href="{% url 'ledger:audit_log' %}"><span class="nav-icon">◷</span>تاریخچه تغییرات</a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'settings' %}active{% endif %}" href="{% url 'ledger:settings' %}"><span class="nav-icon">⚙</span>تنظیمات</a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      داده‌ها روی همین کامپیوتر ذخیره می‌شوند<br>
+      واحد: {{ currency_label }}
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <div>
+          <h1>{% block page_title %}داشبورد{% endblock %}</h1>
+          <div class="date">{{ today_label }}{% if app_settings %} · {{ app_settings.store_name }}{% endif %}</div>
+        </div>
+      </div>
+      <div class="actions">
+        {% block top_actions %}{% endblock %}
+        <a class="btn btn-soft btn-sm" href="{% url 'ledger:sale_create' %}">+ فروش</a>
+      </div>
+    </header>
+
+    <main class="content">
+      {% if messages %}
+        <div class="messages" role="status">
+          {% for message in messages %}
+            <div class="message {{ message.tags }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+      {% if app_settings and not app_settings.commission_mode_confirmed %}
+        <div class="alert alert-warn no-print" style="margin-bottom:16px">
+          حالت محاسبه پورسانت هنوز تأیید نشده است. قاعده فعلی: هر فروش {{ other_rate|percent }} و فروش خودم {{ self_rate|percent }}؛
+          <a href="{% url 'ledger:settings' %}">در تنظیمات بررسی و تأیید کنید</a>.
+        </div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+
+<dialog class="image-dialog" id="image-dialog" onclick="if(event.target===this)this.close()">
+  <img id="zoom-target" alt="بزرگ‌نمایی عکس">
+</dialog>
+
+<script src="{% static 'js/app.js' %}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

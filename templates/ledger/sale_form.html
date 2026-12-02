@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="alert alert-info no-print">
+  نام و مشخصات مشتری را همین‌جا وارد کنید؛ اگر قبلاً نبود، خودکار ساخته می‌شود.
+  برای هر فاکتور می‌توانید چند ردیف کالا اضافه کنید؛ جمع هر ردیف و مبلغ نهایی در همان لحظه محاسبه می‌شود.
+  پورسانت در بک‌اند و روی مبلغ نهایی فاکتور محاسبه می‌شود. حالت فعلی:
+  <strong>{{ app_settings.get_commission_mode_display }}</strong>.
+</div>
+<form method="post" enctype="multipart/form-data" id="sale-form" novalidate>
+  {% csrf_token %}
+  {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+  <div style="display:none">
+    {{ form.product }}{{ form.product_name }}{{ form.model }}{{ form.total_amount }}
+  </div>
+  <datalist id="product-options">
+    {% for name in product_names %}<option value="{{ name }}"></option>{% endfor %}
+  </datalist>
+  <datalist id="customer-options">
+    {% for name in customer_names %}<option value="{{ name }}"></option>{% endfor %}
+  </datalist>
+  {% include "ledger/_warnings.html" %}
+  {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+
+  <div class="card">
+    <h2 class="card-title">مشتری و مشخصات فاکتور</h2>
+    <div class="form-grid">
+      <div class="field"><label for="{{ form.customer_name.id_for_label }}">نام مشتری <span style="color:var(--danger)">*</span></label>{{ form.customer_name }}{{ form.customer_name.errors }}</div>
+      <div class="field"><label for="{{ form.customer_phone.id_for_label }}">{{ form.customer_phone.label }}</label>{{ form.customer_phone }}{{ form.customer_phone.errors }}</div>
+      <div class="field"><label for="{{ form.customer_national_code.id_for_label }}">{{ form.customer_national_code.label }}</label>{{ form.customer_national_code }}{{ form.customer_national_code.errors }}</div>
+      <div class="field"><label for="{{ form.customer_postal_code.id_for_label }}">{{ form.customer_postal_code.label }}</label>{{ form.customer_postal_code }}{{ form.customer_postal_code.errors }}</div>
+      <div class="field full"><label for="{{ form.customer_address.id_for_label }}">{{ form.customer_address.label }}</label>{{ form.customer_address }}{{ form.customer_address.errors }}</div>
+      <div class="field"><label for="{{ form.seller.id_for_label }}">{{ form.seller.label }}</label>{{ form.seller }}{{ form.seller.errors }}</div>
+      <div class="field"><label for="{{ form.sale_date.id_for_label }}">{{ form.sale_date.label }}</label>{{ form.sale_date }}{{ form.sale_date.errors }}</div>
+      <div class="field"><label for="{{ form.sale_time.id_for_label }}">{{ form.sale_time.label }}</label>{{ form.sale_time }}{{ form.sale_time.errors }}</div>
+      <div class="field"><label for="{{ form.payment_type.id_for_label }}">{{ form.payment_type.label }}</label>{{ form.payment_type }}{{ form.payment_type.errors }}</div>
+      <div class="field"><label for="{{ form.status.id_for_label }}">{{ form.status.label }}</label>{{ form.status }}{{ form.status.errors }}</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">اقلام فاکتور</h2>
+        <div class="card-sub">با <span class="ltr">Alt + N</span> ردیف تازه اضافه می‌شود؛ Enter در آخرین ردیف هم ردیف بعدی را می‌سازد.</div>
+      </div>
+      <button class="btn btn-soft" type="button" id="add-item">+ افزودن ردیف</button>
+    </div>
+    {% if form.items_json.errors %}<div class="alert alert-danger">{{ form.items_json.errors }}</div>{% endif %}
+    <div class="table-wrap">
+      <table id="items-table" class="items-editor">
+        <thead>
+          <tr>
+            <th style="width:38px">#</th>
+            <th>نام کالا <span style="color:var(--danger)">*</span></th>
+            <th style="width:120px">مدل / مشخصات</th>
+            <th style="width:78px">تعداد</th>
+            <th style="width:145px">قیمت واحد</th>
+            <th style="width:125px">تخفیف ردیف</th>
+            <th style="width:145px">جمع ردیف</th>
+            <th style="width:170px">توضیح کوتاه</th>
+            <th style="width:42px"></th>
+          </tr>
+        </thead>
+        <tbody id="items-body"></tbody>
+      </table>
+    </div>
+    <div class="grid grid-2" style="margin-top:14px;align-items:end">
+      <div class="field">
+        <label for="{{ form.invoice_discount.id_for_label }}">{{ form.invoice_discount.label }}</label>
+        {{ form.invoice_discount }}{{ form.invoice_discount.errors }}
+      </div>
+      <div class="sale-totals">
+        <div><span>جمع اقلام:</span><strong id="items-subtotal">۰</strong></div>
+        <div><span>تخفیف فاکتور:</span><strong id="invoice-discount-view">۰</strong></div>
+        <div class="grand"><span>مبلغ نهایی قابل پرداخت:</span><strong id="invoice-total">۰</strong></div>
+      </div>
+    </div>
+    <p class="muted" id="items-hint" style="margin-top:8px">حداقل یک ردیف با نام کالا و مبلغ وارد کنید.</p>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2 class="card-title">پرداخت و اقساط</h2>
+    <div class="form-grid">
+      <div class="field"><label for="{{ form.down_payment.id_for_label }}">{{ form.down_payment.label }}</label>{{ form.down_payment }}{{ form.down_payment.errors }}</div>
+      <div class="field"><label for="{{ form.installment_count.id_for_label }}">{{ form.installment_count.label }}</label>{{ form.installment_count }}{{ form.installment_count.errors }}</div>
+      <div class="field"><label for="{{ form.first_due_date.id_for_label }}">{{ form.first_due_date.label }}</label>{{ form.first_due_date }}{{ form.first_due_date.errors }}</div>
+      <div class="field"><label for="{{ form.attachment.id_for_label }}">{{ form.attachment.label }}</label>{{ form.attachment }}{{ form.attachment.errors }}
+        {% if sale.attachment %}<label class="checkbox" style="margin-top:6px">{{ form.clear_attachment }} <span>{{ form.clear_attachment.label }}</span></label>{% endif %}
+      </div>
+      <div class="field full"><label for="{{ form.notes.id_for_label }}">{{ form.notes.label }}</label>{{ form.notes }}{{ form.notes.errors }}</div>
+    </div>
+    <div class="actions" style="margin-top:18px">
+      <button class="btn btn-primary" type="submit">ذخیره فروش</button>
+      <button class="btn btn-soft" type="submit" name="save_print" value="1">ذخیره و چاپ فاکتور A5</button>
+      <a class="btn" href="{% if sale %}{% url 'ledger:sale_detail' sale.pk %}{% else %}{% url 'ledger:sale_list' %}{% endif %}">انصراف</a>
+    </div>
+  </div>
+</form>
+{% if is_edit %}
+<div class="card no-print" style="margin-top:16px">
+  <h3>تغییر وضعیت</h3>
+  <p class="muted">برای برگشت فروش از صفحه جزئیات استفاده کنید؛ اثر آن روی پورسانت به‌صورت خودکار ثبت می‌شود.</p>
+</div>
+{% endif %}
+
+<style>
+  .items-editor input { width: 100%; min-width: 0; padding: 7px 8px; }
+  .items-editor td { vertical-align: top; }
+  .items-editor .row-total { font-weight: 700; white-space: nowrap; padding-top: 11px; }
+  .items-editor .remove-row { color: var(--danger); border: 0; background: transparent; font-size: 1.2rem; cursor: pointer; }
+  .sale-totals { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; line-height: 2; }
+  .sale-totals div { display: flex; justify-content: space-between; gap: 18px; }
+  .sale-totals .grand { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; font-size: 1.05rem; }
+</style>
+<script>
+(function () {
+  "use strict";
+  var body = document.getElementById("items-body");
+  var hidden = document.getElementById("id_items_json");
+  var totalField = document.getElementById("id_total_amount");
+  var discountField = document.getElementById("id_invoice_discount");
+  var subtotalView = document.getElementById("items-subtotal");
+  var discountView = document.getElementById("invoice-discount-view");
+  var totalView = document.getElementById("invoice-total");
+  if (!body || !hidden) return;
+
+  function toNumber(value) {
+    var text = String(value || "").replace(/[۰-۹]/g, function (d) { return "۰۱۲۳۴۵۶۷۸۹".indexOf(d); })
+      .replace(/[٠-٩]/g, function (d) { return "٠١٢٣٤٥٦٧٨٩".indexOf(d); })
+      .replace(/[,٬،\s]/g, "").replace(/تومان|تومن|ریال/g, "");
+    var number = Number(text);
+    return isFinite(number) ? number : 0;
+  }
+  function fmt(number) {
+    return new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(number)));
+  }
+  function rowFromData(data) {
+    var tr = document.createElement("tr");
+    tr.innerHTML =
+      '<td class="row-no"></td>' +
+      '<td><input class="item-name" list="product-options" autocomplete="off" required></td>' +
+      '<td><input class="item-model" autocomplete="off"></td>' +
+      '<td><input class="item-qty" inputmode="decimal" value="1"></td>' +
+      '<td><input class="item-price money-input" inputmode="numeric"></td>' +
+      '<td><input class="item-discount money-input" inputmode="numeric" value="0"></td>' +
+      '<td class="row-total">۰</td>' +
+      '<td><input class="item-notes" maxlength="255"></td>' +
+      '<td><button type="button" class="remove-row" title="حذف ردیف">×</button></td>';
+    tr.querySelector(".item-name").value = data.product_name || "";
+    tr.querySelector(".item-model").value = data.model || "";
+    tr.querySelector(".item-qty").value = data.quantity || "1";
+    tr.querySelector(".item-price").value = data.unit_price || "";
+    tr.querySelector(".item-discount").value = data.discount_amount || "0";
+    tr.querySelector(".item-notes").value = data.notes || "";
+    body.appendChild(tr);
+    tr.querySelectorAll("input").forEach(function (input) {
+      input.addEventListener("input", sync);
+    });
+    tr.querySelector(".remove-row").addEventListener("click", function () {
+      if (body.children.length <= 1) {
+        tr.querySelectorAll("input").forEach(function (input) { input.value = ""; });
+        tr.querySelector(".item-qty").value = "1";
+        tr.querySelector(".item-discount").value = "0";
+      } else {
+        tr.remove();
+      }
+      sync();
+    });
+    return tr;
+  }
+  function sync() {
+    var rows = Array.from(body.querySelectorAll("tr"));
+    var items = [];
+    var subtotal = 0;
+    rows.forEach(function (tr, index) {
+      tr.querySelector(".row-no").textContent = fmt(index + 1);
+      var quantity = toNumber(tr.querySelector(".item-qty").value) || 0;
+      var price = toNumber(tr.querySelector(".item-price").value);
+      var discount = Math.min(toNumber(tr.querySelector(".item-discount").value), quantity * price);
+      var line = Math.max(0, quantity * price - discount);
+      tr.querySelector(".row-total").textContent = fmt(line);
+      subtotal += line;
+      var name = tr.querySelector(".item-name").value.trim();
+      if (name || price) {
+        items.push({
+          product_name: name,
+          model: tr.querySelector(".item-model").value.trim(),
+          quantity: String(quantity || 1),
+          unit_price: String(price),
+          discount_amount: String(discount),
+          notes: tr.querySelector(".item-notes").value.trim()
+        });
+      }
+    });
+    var invoiceDiscount = toNumber(discountField ? discountField.value : 0);
+    var total = Math.max(0, subtotal - invoiceDiscount);
+    if (subtotalView) subtotalView.textContent = fmt(subtotal);
+    if (discountView) discountView.textContent = fmt(invoiceDiscount);
+    if (totalView) totalView.textContent = fmt(total);
+    hidden.value = JSON.stringify(items);
+    if (totalField) totalField.value = String(Math.round(total));
+  }
+  function addRow(focus) {
+    var tr = rowFromData({});
+    sync();
+    if (focus) tr.querySelector(".item-name").focus();
+    return tr;
+  }
+  var initial = [];
+  try { initial = JSON.parse(hidden.value || "[]"); } catch (error) { initial = []; }
+  if (!Array.isArray(initial) || !initial.length) {
+    initial = [{ product_name: document.getElementById("id_product_name").value,
+      model: document.getElementById("id_model").value,
+      quantity: "1",
+      unit_price: document.getElementById("id_total_amount").value || "",
+      discount_amount: "0" }];
+  }
+  initial.forEach(rowFromData);
+  sync();
+
+  document.getElementById("add-item").addEventListener("click", function () { addRow(true); });
+  if (discountField) discountField.addEventListener("input", sync);
+  document.addEventListener("keydown", function (event) {
+    if (event.altKey && (event.key === "n" || event.key === "N")) {
+      event.preventDefault();
+      addRow(true);
+    }
+  });
+  body.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter") return;
+    var row = event.target.closest("tr");
+    if (row && row === body.lastElementChild && event.target.classList.contains("item-notes")) {
+      event.preventDefault();
+      addRow(true);
+    }
+  });
+  document.getElementById("sale-form").addEventListener("submit", function (event) {
+    sync();
+    var items = JSON.parse(hidden.value || "[]");
+    if (!items.length) {
+      event.preventDefault();
+      alert("حداقل یک ردیف کالا با نام و مبلغ وارد کنید.");
+    }
+  });
+})();
+</script>
+{% endblock %}

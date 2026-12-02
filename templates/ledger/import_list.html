@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}ورود از عکس{% endblock %}
+{% block page_title %}ورود اطلاعات از عکس دفتر{% endblock %}
+{% block top_actions %}
+<a class="btn btn-sm btn-primary" href="{% url 'ledger:import_upload' %}">+ آپلود صفحه جدید</a>
+{% endblock %}
+{% block content %}
+<div class="alert alert-info">
+  <strong>قانون طلایی:</strong> هر چیزی که هوش مصنوعی از عکس می‌خواند فقط پیش‌نویس است. تا وقتی در صفحه بازبینی تأیید نکنید، هیچ فروش یا پرداختی در دفتر اصلی ساخته نمی‌شود.
+  عکس هر صفحه به رکوردهای واردشده از همان صفحه متصل می‌ماند.
+</div>
+
+{% if not profile %}
+  <div class="alert alert-warn" style="margin-top:12px">
+    پروفایل هوش مصنوعی فعالی وجود ندارد. ابتدا <a href="{% url 'ledger:ai_settings' %}">تنظیمات هوش مصنوعی</a> را کامل کنید. ثبت دستی فروش و پرداخت بدون AI هم کار می‌کند.
+  </div>
+{% endif %}
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head">
+    <h2 class="card-title">صفحه‌های دفتر</h2>
+    <span class="card-sub">{{ pages|length }} صفحه</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>عکس</th><th>وضعیت</th><th>ردیف‌ها</th><th>تاریخ آپلود</th><th>خطا</th><th></th></tr></thead>
+      <tbody>
+      {% for page in pages %}
+        <tr>
+          <td>
+            {% if page.image %}
+              <img src="{{ page.image.url }}" alt="صفحه دفتر" style="width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in" data-zoom="{{ page.image.url }}">
+            {% else %}—{% endif %}
+          </td>
+          <td>
+            {% if page.status == 'reviewed' %}<span class="badge badge-ok">{{ page.get_status_display }}</span>
+            {% elif page.status == 'error' %}<span class="badge badge-danger">{{ page.get_status_display }}</span>
+            {% elif page.status == 'processing' %}<span class="badge badge-warn">{{ page.get_status_display }}</span>
+            {% else %}<span class="badge">{{ page.get_status_display }}</span>{% endif %}
+          </td>
+          <td>
+            {{ page.rows.count }} ردیف
+            {% if page.rows.count %}<br><small class="muted">تأییدشده: {{ page.approved_count }}</small>{% endif %}
+          </td>
+          <td>{{ page.created_at|jalali_datetime }}</td>
+          <td>{% if page.error %}<small style="color:var(--danger)">{{ page.error|truncatechars:90 }}</small>{% else %}—{% endif %}</td>
+          <td class="table-actions">
+            <a class="btn btn-sm" href="{% url 'ledger:import_review' page.pk %}">بازبینی</a>
+            {% if page.status != 'reviewed' %}
+              <form method="post" action="{% url 'ledger:import_process' page.pk %}">
+                {% csrf_token %}
+                <button class="btn btn-sm btn-soft" {% if not profile %}disabled{% endif %}>پردازش</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="empty">هنوز صفحه‌ای آپلود نشده است. <a href="{% url 'ledger:import_upload' %}">اولین صفحه دفتر</a> را اضافه کنید.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}تاریخچه تغییرات{% endblock %}
+{% block page_title %}تاریخچه تغییرات{% endblock %}
+{% block content %}
+<div class="card">
+  <form method="get" class="filters">
+    <div class="field">
+      <label>نوع رکورد</label>
+      <select name="entity">
+        <option value="">همه</option>
+        <option value="sale" {% if entity == 'sale' %}selected{% endif %}>فروش</option>
+        <option value="payment" {% if entity == 'payment' %}selected{% endif %}>پرداخت</option>
+        <option value="import_row" {% if entity == 'import_row' %}selected{% endif %}>ردیف ورود از عکس</option>
+        <option value="import_page" {% if entity == 'import_page' %}selected{% endif %}>صفحه دفتر</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>منبع</label>
+      <select name="source">
+        <option value="">همه</option>
+        <option value="manual" {% if source == 'manual' %}selected{% endif %}>دستی</option>
+        <option value="ai_import" {% if source == 'ai_import' %}selected{% endif %}>هوش مصنوعی با تأیید کاربر</option>
+        <option value="system" {% if source == 'system' %}selected{% endif %}>سیستم</option>
+      </select>
+    </div>
+    <div class="actions"><button class="btn btn-primary">فیلتر</button><a class="btn" href="{% url 'ledger:audit_log' %}">پاک‌کردن</a></div>
+  </form>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>تاریخ و ساعت</th><th>رکورد</th><th>اقدام</th><th>منبع</th><th>توسط</th><th>جزئیات</th></tr></thead>
+      <tbody>
+      {% for log in logs %}
+        <tr>
+          <td>{{ log.created_at|jalali_datetime }}</td>
+          <td>{{ log.entity }}{% if log.object_id %} #{{ log.object_id }}{% endif %}</td>
+          <td>{{ log.action }}</td>
+          <td>
+            {% if log.source == 'ai_import' %}<span class="badge badge-accent">{{ log.get_source_display }}</span>
+            {% else %}<span class="badge">{{ log.get_source_display }}</span>{% endif %}
+          </td>
+          <td>{{ log.actor }}</td>
+          <td>
+            <details>
+              <summary class="muted" style="cursor:pointer">قبل / بعد</summary>
+              <div class="card-sub" style="margin-top:6px">قبل</div>
+              <pre style="white-space:pre-wrap;font-size:.72rem;margin:0 0 8px">{{ log.before|default:"{}" }}</pre>
+              <div class="card-sub">بعد</div>
+              <pre style="white-space:pre-wrap;font-size:.72rem;margin:0">{{ log.after|default:"{}" }}</pre>
+            </details>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="empty">تاریخچه‌ای با این فیلتر وجود ندارد.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if page_obj.has_other_pages %}
+    <div class="pagination">
+      {% if page_obj.has_previous %}<a href="?{% querystring page=page_obj.previous_page_number %}">قبلی</a>{% endif %}
+      <span class="current">{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+      {% if page_obj.has_next %}<a href="?{% querystring page=page_obj.next_page_number %}">بعدی</a>{% endif %}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

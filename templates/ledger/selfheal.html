@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}چت عیب‌یاب و پشتیبان{% endblock %}
+{% block page_title %}چت عیب‌یاب و پشتیبان{% endblock %}
+{% block top_actions %}
+  <a class="btn btn-soft btn-sm" href="{% url 'ledger:ai_settings' %}">تنظیمات AI</a>
+{% endblock %}
+{% block content %}
+<div class="alert {% if snapshot.ok %}alert-info{% else %}alert-danger{% endif %}">
+  <strong>وضعیت کلی:</strong>
+  {% if snapshot.ok %}
+    همه بررسی‌ها سالم است. اگر مشکلی می‌بینید، در چت توضیح دهید.
+  {% else %}
+    {{ snapshot.issues|length }} مورد نیازمند بررسی است؛ در چت بپرسید یا ابزار تعمیر را اجرا کنید.
+  {% endif %}
+  {% if snapshot.ai.masked_key %}
+    <span class="badge badge-ok">AI: {{ snapshot.ai.model }}</span>
+  {% else %}
+    <span class="badge badge-danger">کلید AI تنظیم نشده</span>
+  {% endif %}
+</div>
+
+<div class="grid" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:start">
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">چت عیب‌یاب</h2>
+        <div class="card-sub">مشکل را فارسی و ساده بنویسید؛ عیب‌یاب علت را توضیح می‌دهد و ابزار تعمیر پیشنهاد می‌کند.</div>
+      </div>
+    </div>
+    <div class="chat-log">
+      {% for entry in chat %}
+        <div class="chat-row {% if entry.role == 'user' %}chat-row-user{% endif %}">
+          <div class="chat-bubble">
+            <div class="chat-role">{% if entry.role == 'user' %}شما{% else %}عیب‌یاب{% endif %}</div>
+            <div class="chat-text">{{ entry.content|linebreaksbr }}</div>
+            {% if entry.action_specs %}
+              <div class="chat-actions">
+                {% for spec in entry.action_specs %}
+                  <form method="post" action="{% url 'ledger:selfheal_action' %}" {% if spec.mutating %}data-confirm="«{{ spec.label }}» اجرا شود؟ پیش از تغییر یک پشتیبان ایمنی ساخته می‌شود."{% endif %}>
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="{{ spec.key }}">
+                    <button class="btn btn-sm {% if spec.mutating %}btn-danger{% else %}btn-soft{% endif %}" type="submit">{{ spec.label }}</button>
+                  </form>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+        </div>
+      {% empty %}
+        <p class="muted">هنوز گفتگویی نیست. نمونه: «داشبورد خطا می‌دهد» یا «بعد از بازیابی فروش‌ها باز نمی‌شود».</p>
+      {% endfor %}
+    </div>
+    <form method="post" style="margin-top:12px">
+      {% csrf_token %}
+      <div class="field full">
+        <label for="selfheal-message">مشکل یا سؤال</label>
+        <textarea id="selfheal-message" name="message" rows="3" required placeholder="مثلاً: بعد از بازیابی پشتیبان، صفحه فروش‌ها خطای ستون می‌دهد"></textarea>
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <button class="btn btn-primary" type="submit">ارسال به عیب‌یاب</button>
+      </div>
+      {% if not profile or not profile.api_key %}<p class="muted">برای فعال شدن چت، ابتدا Base URL، کلید API و نام مدل را در <a href="{% url 'ledger:ai_settings' %}">تنظیمات AI</a> ذخیره و تست کنید.</p>{% endif %}
+    </form>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2 class="card-title">ابزارهای تعمیر خودکار</h2>
+      <p class="muted">همه ابزارها در تاریخچه تغییرات ثبت می‌شوند. تغییرات تعمیری پیش از اجرا یک پشتیبان ایمنی کامل می‌سازند.</p>
+      <div class="actions" style="flex-direction:column;align-items:stretch;gap:8px">
+        {% for spec in action_specs %}
+          <form method="post" action="{% url 'ledger:selfheal_action' %}" {% if spec.mutating %}data-confirm="«{{ spec.label }}» اجرا شود؟ پیش از تغییر پشتیبان ایمنی ساخته می‌شود."{% endif %}>
+            {% csrf_token %}
+            <input type="hidden" name="action" value="{{ spec.key }}">
+            <button class="btn btn-sm {% if spec.mutating %}btn-soft{% else %}btn-soft{% endif %}" type="submit" style="width:100%;text-align:right">{{ spec.label }}</button>
+            <div class="muted" style="font-size:12px;margin-top:2px">{{ spec.hint }}</div>
+          </form>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 class="card-title">وضعیت سلامت</h2>
+      <div class="table-wrap"><table>
+        <tbody>
+          <tr><th>دیتابیس</th><td class="ltr">{{ snapshot.database.path }}</td></tr>
+          <tr><th>integrity_check</th><td>{{ snapshot.database.integrity|default:"—" }}{% if snapshot.database.foreign_key_issues %} · {{ snapshot.database.foreign_key_issues }} مشکل کلید خارجی{% endif %}</td></tr>
+          <tr><th>مهاجرت‌ها</th><td>{% if snapshot.migrations %}{{ snapshot.migrations|join:"، " }}{% else %}همه اعمال شده{% endif %}</td></tr>
+          <tr><th>آخرین پشتیبان</th><td>{% if snapshot.backups.latest %}{{ snapshot.backups.latest }} · {{ snapshot.backups.latest_at|jalali_datetime }}{% else %}—{% endif %}{% if snapshot.backups.unhealthy %}<br><span class="badge badge-danger">{{ snapshot.backups.unhealthy|length }} فایل ناسالم</span>{% endif %}</td></tr>
+          <tr><th>عکس‌ها</th><td>{{ snapshot.media.files }} فایل{% if snapshot.media.orphans %} · <span class="badge badge-warn">{{ snapshot.media.orphans }} یتیم</span>{% endif %}{% if snapshot.media.missing %} · <span class="badge badge-danger">{{ snapshot.media.missing }} گم‌شده</span>{% endif %}</td></tr>
+          <tr><th>حساب‌ها</th><td>{% if snapshot.accounts.ok %}بدون مغایرت{% else %}{% if snapshot.accounts.mismatched %}{{ snapshot.accounts.mismatched|length }} ناسازگاری اقساط · {% endif %}{% if snapshot.accounts.missing_schedule %}{{ snapshot.accounts.missing_schedule|length }} بدون جدول · {% endif %}{% if snapshot.accounts.over_allocated_payments %}{{ snapshot.accounts.over_allocated_payments }} تخصیص اضافه{% endif %}{% endif %}</td></tr>
+          <tr><th>تنظیمات</th><td>{% if snapshot.settings.ok %}سالم{% else %}{{ snapshot.settings.problems|join:"، " }}{% endif %}</td></tr>
+          <tr><th>هوش مصنوعی</th><td>{% if snapshot.ai.masked_key %}{{ snapshot.ai.model }} · {{ snapshot.ai.base_url }} · <span class="ltr">{{ snapshot.ai.masked_key }}</span>{% else %}تنظیم نشده{% endif %}</td></tr>
+        </tbody>
+      </table></div>
+      {% if snapshot.issues %}
+        <h3 class="card-title" style="margin-top:12px">موارد نیازمند بررسی</h3>
+        <ul class="warn-list">
+          {% for issue in snapshot.issues %}<li><strong>{{ issue.title }}:</strong> {{ issue.detail }}</li>{% endfor %}
+        </ul>
+      {% endif %}
+      {% if snapshot.log %}
+        <h3 class="card-title" style="margin-top:12px">آخرین خطاهای لاگ</h3>
+        <pre class="ltr" style="white-space:pre-wrap;max-height:220px;overflow:auto;font-size:12px">{{ snapshot.log }}</pre>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

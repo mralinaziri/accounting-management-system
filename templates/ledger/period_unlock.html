@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <div class="alert alert-warn">
+    رکوردهای این دوره قفل هستند تا عدد تسویه‌شده بی‌صدا عوض نشود. باز کردن قفل با دلیل ثبت می‌شود.
+  </div>
+  <form method="post">
+    {% csrf_token %}
+    <div class="form-grid">{% include "ledger/_form.html" %}</div>
+    <div class="actions" style="margin-top:18px">
+      <button class="btn btn-danger" type="submit">باز کردن قفل با ثبت دلیل</button>
+      <a class="btn" href="{% url 'ledger:commission_statement' %}">انصراف</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

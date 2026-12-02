@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}بستن روز{% endblock %}
+{% block page_title %}بستن روز{% endblock %}
+{% block content %}
+<div class="alert alert-info">
+  آخر شب جمع هر پوز را از برگه ته‌جمع وارد کنید. برنامه آن را با پرداخت‌های ثبت‌شده همان روز مقایسه می‌کند و اختلاف را نشان می‌دهد.
+</div>
+
+<div class="grid grid-2" style="align-items:start">
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">ثبت ته‌جمع {{ preview_label }}</h2></div>
+    <form method="post">
+      {% csrf_token %}
+      {% include "ledger/_warnings.html" %}
+      <div class="form-grid">{% include "ledger/_form.html" %}</div>
+      <div class="actions" style="margin-top:16px">
+        <button class="btn btn-primary" type="submit">ذخیره بستن روز</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div><h2 class="card-title">مقایسه با ثبت برنامه</h2><div class="card-sub">{{ preview_label }}</div></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>پوز / حساب</th><th>ثبت برنامه</th><th>برگه ته‌جمع</th></tr></thead>
+      <tbody>
+      {% for line in preview %}
+        <tr><td>{{ line.name }}</td><td class="numeric">{{ line.actual|toman }}</td><td class="numeric">{{ line.reported|toman }}</td></tr>
+      {% empty %}
+        <tr><td colspan="3" class="empty">برای این روز تراکنشی ثبت نشده است.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <div class="card-sub" style="margin-top:12px">موارد باز این روز:</div>
+    <ul class="warn-list">
+      <li>{{ open_items.unlinked }} پرداخت بدون فروش</li>
+      <li>{{ open_items.due_installments }} قسط با سررسید این روز (پرداخت‌نشده)</li>
+      <li>{{ open_items.pending_rows }} ردیف عکس در انتظار تأیید</li>
+      <li>{{ open_items.cheques }} چک با سررسید این روز</li>
+    </ul>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="card-title">بستن‌های قبلی</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>تاریخ</th><th>جمع برگه</th><th>جمع برنامه</th><th>اختلاف</th><th>یادداشت</th></tr></thead>
+    <tbody>
+    {% for close in closes %}
+      <tr>
+        <td>{{ close.close_date|jalali }}</td>
+        <td class="numeric">{{ close.total_reported|toman }}</td>
+        <td class="numeric">{{ close.total_actual|toman }}</td>
+        <td class="numeric">{% if close.difference == 0 %}<span class="badge badge-ok">۰</span>{% else %}<span class="badge badge-warn">{{ close.difference|toman }}</span>{% endif %}</td>
+        <td>{{ close.note|default:"—" }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="5" class="empty">هنوز روزی بسته نشده است.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

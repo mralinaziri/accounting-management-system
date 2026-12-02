@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}تأیید نهایی بازیابی{% endblock %}
+{% block page_title %}تأیید نهایی بازیابی{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <div class="alert alert-danger">
+    <strong>این مرحله داده‌های فعلی را جایگزین می‌کند.</strong>
+    فقط اگر از فایل مطمئن هستید ادامه دهید.
+  </div>
+  <dl class="kv">
+    <dt>فایل</dt><dd class="ltr">{{ filename }}</dd>
+    <dt>حجم دیتابیس داخل پشتیبان</dt><dd>{{ summary.db_bytes|filesizeformat }}</dd>
+    <dt>تعداد عکس/پیوست</dt><dd>{{ summary.media_files }}</dd>
+    <dt>نوع پشتیبان</dt><dd>{{ summary.reason }}</dd>
+    <dt>کلید API</dt><dd>{% if summary.include_ai_key %}داخل پشتیبان هست{% else %}حذف شده است{% endif %}</dd>
+  </dl>
+  <p class="muted">سلامت دیتابیس داخل فایل با <span class="ltr">PRAGMA integrity_check</span> تأیید شد. قبل از بازیابی، از وضعیت فعلی یک پشتیبان ایمنی خودکار گرفته می‌شود.</p>
+  <form method="post" action="{% url 'ledger:backup_restore_apply' %}">
+    {% csrf_token %}
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="actions" style="margin-top:14px">
+      <button class="btn btn-danger" type="submit" onclick="return confirm('تأیید نهایی: داده‌های فعلی با این پشتیبان جایگزین شوند؟')">تأیید نهایی و بازیابی</button>
+      <button class="btn" type="submit" formaction="{% url 'ledger:backup_restore_cancel' %}">لغو</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

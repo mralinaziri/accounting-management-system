@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}یادآوری قسط{% endblock %}
+{% block page_title %}یادآوری قسط{% endblock %}
+{% block content %}
+<div class="grid" style="grid-template-columns:minmax(0,1fr) 320px;align-items:start">
+  <div class="card">
+    <h2 class="card-title">{{ installment.sale.customer.name }} · قسط {{ installment.number }}</h2>
+    <p class="muted">مبلغ مانده: {{ installment.remaining_amount|toman }} {{ currency_label }} · سررسید: {{ installment.due_date|jalali_long }}</p>
+    <form method="post">
+      {% csrf_token %}
+      <div class="field"><label for="{{ form.custom_text.id_for_label }}">متن یادآوری</label>{{ form.custom_text }}{{ form.custom_text.errors }}</div>
+      <div class="actions" style="margin-top:12px">
+        <button class="btn btn-primary" name="rewrite" value="0">استفاده از این متن</button>
+        <button class="btn btn-soft" name="rewrite" value="1" {% if not profile %}disabled title="پروفایل AI فعال نیست"{% endif %}>بازنویسی محترمانه با AI</button>
+        <button class="btn" type="button" data-copy="#id_custom_text">کپی متن</button>
+        <button class="btn" type="button" onclick="window.print()">چاپ</button>
+        <a class="btn" href="{% url 'ledger:installment_list' %}">بازگشت</a>
+      </div>
+    </form>
+    <div class="alert alert-info" style="margin-top:14px">متن محلی همیشه کار می‌کند؛ بازنویسی با AI فقط در صورت فعال بودن پروفایل و اینترنت انجام می‌شود و مبلغ/تاریخ را تغییر نمی‌دهد.</div>
+  </div>
+  <div class="card no-print">
+    <h3>پیش‌نمایش</h3>
+    <div id="reminder-preview" style="white-space:pre-wrap;background:var(--surface-2);padding:12px;border-radius:10px">{{ text }}</div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,25 @@
+node_modules
+dist
+dev-dist
+.DS_Store
+*.local
+.env
+.env.*
+!.env.example
+
+# --- Django local app ---
+.venv/
+__pycache__/
+*.pyc
+data/*.sqlite3
+data/media/
+data/staticfiles/
+data/backups/
+data/before-restore-*.sqlite3
+data/*.log
+
+# --- build/scratch ---
+build/
+dist/
+*.log
+.cloud-attachments/

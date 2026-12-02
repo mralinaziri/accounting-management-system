@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}تنظیمات{% endblock %}
+{% block page_title %}تنظیمات{% endblock %}
+{% block content %}
+<div class="grid" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:start">
+  <form method="post" class="card">
+    {% csrf_token %}
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">فروشگاه، واحد پول و پورسانت</h2>
+        <div class="card-sub">این تنظیمات فقط روی فروش‌های بعدی اثر دارد؛ نرخ هر فروش قبلی روی خودش ذخیره شده است.</div>
+      </div>
+    </div>
+    <div class="form-grid">{% include "ledger/_form.html" %}</div>
+
+    <div class="alert alert-warn" style="margin-top:16px">
+      <strong>پورسانت شما الان چطور حساب می‌شود</strong><br>
+      روی هر فروش، هر کسی فروشنده باشد: {{ other_rate|percent }}.<br>
+      {% if settings_obj.commission_mode == 'sum' %}
+        اگر فروشنده «خودم» باشد: {{ other_rate|percent }} + {{ settings_obj.commission_self|percent }} = <strong>{{ self_rate|percent }}</strong>.
+      {% else %}
+        اگر فروشنده «خودم» باشد: <strong>{{ self_rate|percent }}</strong> (نرخ جدا، بدون جمع با پایه).
+      {% endif %}<br>
+      مبنای فعلی: <strong>{{ settings_obj.get_commission_base_display }}</strong> — با مبنای «مبالغ وصول‌شده»، با ثبت هر پرداخت پورسانت همان فروش بازمحاسبه می‌شود.
+      <br>حالت انتخابی شما: <strong>{{ settings_obj.get_commission_mode_display }}</strong>
+      {% if not settings_obj.commission_mode_confirmed %}
+        <br><span style="color:var(--danger)">این حالت هنوز تأیید نشده است؛ برای رفع هشدار داشبورد، تیک «حالت پورسانت را بررسی و تأیید کردم» را بزنید.</span>
+      {% endif %}
+    </div>
+
+    <div class="actions" style="margin-top:14px">
+      <button class="btn btn-primary" type="submit">ذخیره تنظیمات</button>
+      <a class="btn" href="{% url 'ledger:ai_settings' %}">تنظیمات هوش مصنوعی</a>
+      <a class="btn" href="{% url 'ledger:backup' %}">پشتیبان‌گیری</a>
+    </div>
+  </form>
+
+  <div>
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">فروشنده‌ها</h2>
+        <a class="btn btn-sm" href="{% url 'ledger:seller_create' %}">+ فروشنده</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>نام</th><th>نوع</th><th>وضعیت</th></tr></thead>
+          <tbody>
+          {% for seller in sellers %}
+            <tr>
+              <td>{{ seller.name }}</td>
+              <td>{% if seller.is_self %}<span class="badge badge-brand">خودم</span>{% else %}<span class="badge">همکار</span>{% endif %}</td>
+              <td>{% if seller.active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge">غیرفعال</span>{% endif %}</td>
+            </tr>
+          {% empty %}<tr><td colspan="3" class="empty">فروشنده‌ای ثبت نشده است.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="muted" style="margin-top:10px">«خودم» بودن یک فروشنده، نرخ پورسانت را تعیین می‌کند. برای هر فروش، فروشنده روی فاکتور ذخیره می‌شود.</p>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-head">
+        <h2 class="card-title">پوزها و حساب‌ها</h2>
+        <a class="btn btn-sm" href="{% url 'ledger:pos_create' %}">+ پوز</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>نام دستگاه / حساب</th><th>وضعیت</th></tr></thead>
+          <tbody>
+          {% for pos in pos_devices %}
+            <tr><td>{{ pos.name }}</td><td>{% if pos.active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge">غیرفعال</span>{% endif %}</td></tr>
+          {% empty %}<tr><td colspan="2" class="empty">پوزی تعریف نشده است.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="muted" style="margin-top:10px">برای ته‌حساب شبانه، نام پوز را دقیقاً مثل برگه دستگاه بنویسید (مثلاً «پوز ملت»).</p>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 class="card-title">داده‌های آزمایشی</h2>
+      <p class="muted">برای دیدن داشبورد و گزارش‌ها می‌توانید داده نمونه بسازید؛ همه رکوردها با «آزمایشی» علامت می‌خورند و با یک کلیک حذف می‌شوند.</p>
+      <div class="actions">
+        <form method="post" action="{% url 'ledger:demo_data' %}">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="seed">
+          <button class="btn btn-sm" type="submit">ساخت داده آزمایشی</button>
+        </form>
+        <form method="post" action="{% url 'ledger:demo_data' %}" data-confirm="فقط رکوردهای آزمایشی حذف شوند؟ داده واقعی دست‌نخورده می‌ماند.">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="purge">
+          <input type="hidden" name="confirm" value="1">
+          <button class="btn btn-sm btn-danger" type="submit">حذف داده آزمایشی</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 class="card-title">دسترسی سریع</h2>
+      <div class="actions">
+        <a class="btn btn-sm" href="{% url 'ledger:audit_log' %}">تاریخچه تغییرات</a>
+        <a class="btn btn-sm" href="{% url 'ledger:backup' %}">پشتیبان و بازیابی</a>
+        <a class="btn btn-sm" href="{% url 'ledger:commission_statement' %}">صورت‌حساب پورسانت</a>
+        <a class="btn btn-sm" href="{% url 'ledger:pos_reconciliation' %}">ته‌حساب پوز</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

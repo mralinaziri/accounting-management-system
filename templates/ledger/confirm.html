@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="card modal-note">
+  <h2 class="card-title">{{ title }}</h2>
+  <p>{{ message }}</p>
+  <div class="alert alert-danger">این کار در تاریخچه تغییرات ثبت می‌شود و بدون تأیید شما انجام نمی‌شود.</div>
+  <form method="post" action="{{ action_url }}">
+    {% csrf_token %}
+    <input type="hidden" name="confirm" value="1">
+    <div class="actions" style="margin-top:14px">
+      <button class="btn btn-danger" type="submit">بله، تأیید می‌کنم</button>
+      <a class="btn" href="{{ back_url }}">انصراف</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

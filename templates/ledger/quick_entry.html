@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% load ledger_tags static %}
+{% block title %}ثبت سریع صوتی و متنی{% endblock %}
+{% block page_title %}ثبت سریع با صدا یا متن خودمانی{% endblock %}
+{% block content %}
+<div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);align-items:start">
+  <div>
+    <form method="post" class="card" id="quick-entry-form">
+      {% csrf_token %}
+      <h2 class="card-title">حرف بزنید یا مثل دفترچه بنویسید</h2>
+      <p class="muted">
+        نمونه: «امروز خودم یه لباسشویی پاکشوما فروختم ۲۸ تومن به خانم احمدی، ۱۰ تومن کارت کشید پوز ملت ساعت ۵ عصر، بقیه ۲ تا قسط ماهانه»
+      </p>
+      <div class="voice-box" id="voice-entry"
+           data-transcribe-url="{% url 'ledger:voice_transcribe' %}"
+           data-has-profile="{% if profile %}1{% else %}0{% endif %}">
+        <div class="voice-main">
+          <button type="button" class="btn btn-accent" id="voice-start">🎙️ شروع گفتار</button>
+          <button type="button" class="btn btn-danger" id="voice-stop" hidden>■ پایان و تبدیل</button>
+          <span class="voice-status" id="voice-status">با میکروفن صحبت کنید؛ متن در کادر پایین نوشته می‌شود.</span>
+        </div>
+        <div class="voice-hint" id="voice-transcript" aria-live="polite"></div>
+        <label class="checkbox" style="margin-top:8px">
+          <input type="checkbox" id="voice-auto" checked>
+          <span>بعد از پایان گفتار، پیش‌نمایش را خودکار بساز (ثبت نهایی همیشه با تأیید شماست)</span>
+        </label>
+      </div>
+      <div class="field">
+        <label for="{{ form.text.id_for_label }}">{{ form.text.label }}</label>
+        {{ form.text }}
+        {{ form.text.errors }}
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn btn-primary" type="submit" name="action" value="preview" id="quick-preview-button" {% if not profile %}disabled{% endif %}>تبدیل به پیش‌نمایش</button>
+        <a class="btn" href="{% url 'ledger:sale_create' %}">ثبت دستی فروش</a>
+      </div>
+      {% if not profile %}
+        <div class="alert alert-warn" style="margin-top:12px">
+          پروفایل هوش مصنوعی فعال نیست. <a href="{% url 'ledger:ai_settings' %}">تنظیمات AI</a> را کامل کنید یا از فرم دستی استفاده کنید.
+        </div>
+      {% endif %}
+    </form>
+
+    <div class="card" style="margin-top:16px">
+      <h2 class="card-title">این ابزار چه کاری نمی‌کند</h2>
+      <ul class="inline-list" style="flex-direction:column;gap:6px">
+        <li>هیچ محاسبه پورسانت یا سود انجام نمی‌دهد؛ بعد از ثبت، بک‌اند با Decimal محاسبه می‌کند.</li>
+        <li>هیچ چیزی را بدون تأیید شما ذخیره نمی‌کند.</li>
+        <li>اگر مبلغ یا تعداد قسط مبهم باشد، هشدار نشان می‌دهد و تأیید نهایی با شماست.</li>
+        <li>گفتار فقط به متن تبدیل می‌شود؛ سپس همان پیش‌نمایش تأیید را می‌بینید و بعد ثبت نهایی انجام می‌شود.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div>
+    {% if preview %}
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">پیش‌نمایش قابل تأیید</h2>
+            <div class="card-sub">هیچ رکوردی هنوز ساخته نشده است.</div>
+          </div>
+          <span class="badge badge-warn">پیش‌نویس</span>
+        </div>
+        {% if preview.warnings %}
+          {% for warning in preview.warnings %}
+            <div class="alert alert-warn" style="margin-bottom:8px">{{ warning }}</div>
+          {% endfor %}
+        {% endif %}
+        <dl class="kv">
+          <dt>مشتری</dt><dd>{{ preview.customer_name|default:"—" }}</dd>
+          <dt>فروشنده</dt><dd>{{ preview.seller_name|default:"—" }}{% if preview.is_self %} <span class="badge badge-brand">خودم</span>{% endif %}</dd>
+          {% if preview.items %}
+            <dt>اقلام فاکتور</dt>
+            <dd>
+              <table class="table-wrap" style="width:100%;margin:6px 0">
+                <thead><tr><th>#</th><th>کالا / مدل</th><th>تعداد</th><th>قیمت واحد</th><th>جمع ردیف</th></tr></thead>
+                <tbody>{% for item in preview.items %}<tr><td>{{ forloop.counter }}</td><td>{{ item.product_name }}{% if item.model %} · {{ item.model }}{% endif %}</td><td>{{ item.quantity }}</td><td>{{ item.unit_price|toman }}</td><td>{{ item.line_total|toman }}</td></tr>{% endfor %}</tbody>
+              </table>
+            </dd>
+          {% else %}
+            <dt>کالا</dt><dd>{{ preview.product_name|default:"—" }}{% if preview.model %} · {{ preview.model }}{% endif %}</dd>
+          {% endif %}
+          <dt>مبلغ کل</dt><dd>{{ preview.total_amount|toman }} {{ currency_label }} <small class="muted">({{ preview.total_amount_text|default:"—" }})</small></dd>
+          <dt>پرداخت اولیه</dt><dd>{{ preview.payment_amount|toman }} {{ currency_label }}
+            {% if preview.payment_method == 'pos' %} · کارت‌خوان{% elif preview.payment_method == 'cash' %} · نقدی{% elif preview.payment_method == 'card_to_card' %} · کارت‌به‌کارت{% elif preview.payment_method == 'cheque' %} · چک{% elif preview.payment_method == 'transfer' %} · انتقال{% endif %}
+            {% if preview.pos_name %} · {{ preview.pos_name }}{% endif %}
+          </dd>
+          <dt>نوع فروش</dt><dd>{% if preview.payment_type == 'installment' %}اقساطی{% else %}نقدی{% endif %}{% if preview.installment_count %} · {{ preview.installment_count }} قسط{% endif %}</dd>
+          <dt>تاریخ و ساعت</dt><dd>{{ preview.date_text }}{% if preview.time_text %} — {{ preview.time_text }}{% endif %}</dd>
+          <dt>توضیحات</dt><dd>{{ preview.notes|default:"—" }}</dd>
+          {% if preview.confidence %}<dt>اطمینان AI</dt><dd>{{ preview.confidence }}</dd>{% endif %}
+        </dl>
+        <div class="actions" style="margin-top:14px">
+          <form method="post">
+            {% csrf_token %}
+            <button class="btn btn-primary" name="action" value="confirm">تأیید و ثبت در دفتر</button>
+          </form>
+          <form method="post">
+            {% csrf_token %}
+            <button class="btn" name="action" value="cancel">لغو پیش‌نویس</button>
+          </form>
+          <a class="btn" href="{% url 'ledger:sale_create' %}">ثبت دستی</a>
+        </div>
+        <p class="muted" style="margin-top:10px">پس از ثبت می‌توانید از صفحه فروش، جزئیات را اصلاح کنید؛ همه تغییرات در تاریخچه ثبت می‌شود.</p>
+      </div>
+    {% else %}
+      <div class="card empty">
+        پیش‌نمایشی وجود ندارد. متن را بنویسید و «تبدیل به پیش‌نمایش» را بزنید.
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/voice.js' %}"></script>{% endblock %}

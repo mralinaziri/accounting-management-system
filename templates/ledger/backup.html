@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}پشتیبان‌گیری{% endblock %}
+{% block page_title %}پشتیبان‌گیری و بازیابی{% endblock %}
+{% block content %}
+<div class="alert {% if status.warning %}alert-danger{% else %}alert-info{% endif %}">
+  <strong>وضعیت پشتیبان:</strong> {{ status.message }}
+  {% if status.latest %}
+    — آخرین نسخه: <strong>{{ status.latest.created_at|jalali_datetime }}</strong>
+    {% if status.latest.healthy %}<span class="badge badge-ok">سالم</span>{% else %}<span class="badge badge-danger">ناسالم</span>{% endif %}
+  {% endif %}
+</div>
+
+<div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start">
+  <div class="card">
+    <h2 class="card-title">پشتیبان فوری</h2>
+    <p>
+      پشتیبان کامل شامل دیتابیس و همه عکس‌های دفتر و رسیدها است. ساخت پشتیبان با روش
+      <span class="ltr">SQLite Online Backup API</span> انجام می‌شود و بلافاصله با
+      <span class="ltr">PRAGMA integrity_check</span> بررسی می‌شود.
+    </p>
+    <form method="post" action="{% url 'ledger:backup_manual' %}">
+      {% csrf_token %}
+      <div class="actions">
+        <button class="btn btn-primary" type="submit">ساخت پشتیبان دستی فوری</button>
+        <a class="btn" href="{% url 'ledger:backup_download' %}">دانلود پشتیبان بدون کلید API</a>
+      </div>
+    </form>
+    <p class="muted" style="margin-top:12px">
+      پشتیبان خودکار روزانه و پشتیبان اجباری قبل از به‌روزرسانی/بازیابی به‌صورت خودکار در پوشه
+      <span class="ltr">backups</span> ساخته می‌شوند. ۱۴ نسخه خودکار آخر نگه داشته می‌شود؛
+      نسخه‌های دستی و قبل از به‌روزرسانی حذف نمی‌شوند.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">بازیابی از فایل پشتیبان</h2>
+    <div class="alert alert-danger">
+      بازیابی، داده‌های فعلی را بازنویسی می‌کند. ابتدا فایل بررسی می‌شود، سپس یک صفحه تأیید نهایی نمایش داده می‌شود.
+      قبل از جایگزینی، خودکار یک پشتیبان ایمنی از وضعیت فعلی گرفته می‌شود.
+    </div>
+    <form method="post" action="{% url 'ledger:backup_restore' %}" enctype="multipart/form-data">
+      {% csrf_token %}
+      <div class="form-grid">
+        <div class="field full">
+          <label for="{{ form.archive.id_for_label }}">{{ form.archive.label }}</label>
+          {{ form.archive }}{{ form.archive.errors }}
+        </div>
+        <div class="field full">
+          <label class="checkbox">{{ form.confirm_restore }} <span>{{ form.confirm_restore.label }}</span></label>
+          {{ form.confirm_restore.errors }}
+        </div>
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn btn-danger" type="submit">بررسی فایل و ادامه</button>
+      </div>
+    </form>
+    <p class="muted" style="margin-top:10px">فقط فایل ZIP ساخته‌شده توسط همین برنامه پذیرفته می‌شود.</p>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head">
+    <div><h2 class="card-title">نسخه‌های ذخیره‌شده</h2><div class="card-sub">{{ backups|length }} نسخه</div></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>تاریخ</th><th>دلیل</th><th>حجم</th><th>عکس‌ها</th><th>سلامت</th><th></th></tr></thead>
+    <tbody>
+    {% for item in backups %}
+      <tr>
+        <td>{{ item.created_at|jalali_datetime }}</td>
+        <td>{{ item.reason_label }}</td>
+        <td class="numeric">{{ item.size|filesizeformat }}</td>
+        <td class="numeric">{{ item.media_files }}</td>
+        <td>{% if item.healthy %}<span class="badge badge-ok">سالم</span>{% else %}<span class="badge badge-danger">ناسالم</span>{% endif %}</td>
+        <td><a class="btn btn-sm" href="{% url 'ledger:backup_download_saved' item.name %}">دانلود</a></td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="6" class="empty">هنوز پشتیبانی ساخته نشده است؛ از دکمه «ساخت پشتیبان دستی فوری» استفاده کنید.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

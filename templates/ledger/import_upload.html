@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}آپلود صفحه دفتر{% endblock %}
+{% block page_title %}آپلود عکس صفحه دفتر{% endblock %}
+{% block content %}
+<div class="grid" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:start">
+  <form method="post" enctype="multipart/form-data" class="card">
+    {% csrf_token %}
+    <h2 class="card-title">یک یا چند عکس صفحه انتخاب کنید</h2>
+    <p class="muted">
+      عکس‌ها با بهترین نور و به‌صورت مستقیم گرفته شوند. هر صفحه بعد از آپلود بلافاصله پردازش می‌شود و ردیف‌ها برای بازبینی آماده می‌شوند.
+      پردازش هر عکس ممکن است چند ثانیه طول بکشد؛ در این فاصله صفحه را نبندید.
+    </p>
+    <div class="field">
+      <label for="images">عکس صفحات (حداکثر ۱۲ عکس در هر بار)</label>
+      <input type="file" id="images" name="images" accept="image/*" multiple required data-file-name="file-names">
+      <span class="helptext" id="file-names"></span>
+    </div>
+    {% if not profile %}
+      <div class="alert alert-warn" style="margin-top:12px">
+        پروفایل هوش مصنوعی فعالی وجود ندارد؛ عکس‌ها بدون پردازش ذخیره می‌شوند و بعداً با دکمه «پردازش» قابل پردازش هستند.
+        <a href="{% url 'ledger:ai_settings' %}">تنظیمات AI</a>
+      </div>
+    {% endif %}
+    <div class="actions" style="margin-top:16px">
+      <button class="btn btn-primary" type="submit">آپلود و پردازش</button>
+      <a class="btn" href="{% url 'ledger:import_list' %}">بازگشت به صفحه‌ها</a>
+    </div>
+  </form>
+
+  <div class="card">
+    <h2 class="card-title">هوش مصنوعی چه چیزی می‌خواند؟</h2>
+    <ul class="inline-list" style="flex-direction:column;gap:6px">
+      <li>نام مشتری و فروشنده / خودم بودن فروش</li>
+      <li>مدل کالا، مبلغ، درصد سود و درصد نوشته‌شده</li>
+      <li>تاریخ و ساعت شمسی، نام پوز (ملت، رفاه…)</li>
+      <li>اعداد فارسی/عربی، «۵ م»، «۵ تومن» و تفاوت ریال/تومان</li>
+      <li>خط‌خوردگی و ابهام: با برچسب «نیازمند بررسی» در بازبینی</li>
+    </ul>
+    <div class="alert alert-warn" style="margin-top:14px">
+      اگر هوش مصنوعی مبلغی را مطمئن نخواند، آن را حدس نمی‌زند؛ همان ردیف با هشدار در صفحه بازبینی نشان داده می‌شود تا خودتان اصلاح کنید.
+    </div>
+    <p class="muted">در صورت قطع اینترنت یا خطای سرویس، صفحه ذخیره می‌ماند و بعداً قابل پردازش دوباره است. برای لغو، می‌توانید صفحه را ببندید؛ چیزی به دفتر اصلی اضافه نمی‌شود.</p>
+  </div>
+</div>
+{% endblock %}

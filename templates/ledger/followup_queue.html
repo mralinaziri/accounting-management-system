@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}پیگیری وصول{% endblock %}
+{% block page_title %}پیگیری وصول اقساط{% endblock %}
+{% block top_actions %}
+<a class="btn btn-sm" href="{% url 'ledger:installment_list' %}">همه اقساط</a>
+{% endblock %}
+{% block content %}
+<div class="grid grid-4">
+  <div class="card stat accent"><div class="stat-label">تماس امروز</div><div class="stat-value">{{ counts.calls }}</div><div class="stat-note">{{ counts.promise }} وعده / بدقولی</div></div>
+  <div class="card stat danger"><div class="stat-label">معوق</div><div class="stat-value">{{ counts.overdue }}</div></div>
+  <div class="card stat warn"><div class="stat-label">نزدیک سررسید</div><div class="stat-value">{{ counts.upcoming }}</div><div class="stat-note">پنجره {{ queue.horizon_days }} روز</div></div>
+  <div class="card stat"><div class="stat-label">در انتظار وعده</div><div class="stat-value">{{ counts.waiting }}</div><div class="stat-note">از تماس امروز خارج شده‌اند</div></div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head">
+    <div>
+      <h2 class="card-title">☎ صف تماس</h2>
+      <div class="card-sub">وعده امروز یا گذشته بالاترین اولویت دارد؛ وعده‌های آینده تا روز موعود در تب انتظار می‌مانند.</div>
+    </div>
+    <form method="get" class="actions">
+      <input type="hidden" name="tab" value="{{ tab }}">
+      <label class="muted" for="days">سررسید نزدیک تا</label>
+      <input id="days" name="days" value="{{ queue.horizon_days }}" inputmode="numeric" style="width:55px">
+      <span class="muted">روز</span>
+      <button class="btn btn-sm">اعمال</button>
+    </form>
+  </div>
+  <div class="tabs" style="display:flex;gap:8px;margin-bottom:12px">
+    <a class="btn btn-sm {% if tab != 'waiting' %}btn-primary{% endif %}" href="?tab=calls&days={{ queue.horizon_days }}">تماس امروز ({{ counts.calls }})</a>
+    <a class="btn btn-sm {% if tab == 'waiting' %}btn-primary{% endif %}" href="?tab=waiting&days={{ queue.horizon_days }}">در انتظار موعد وعده ({{ counts.waiting }})</a>
+  </div>
+
+  {% if tab == 'waiting' %}
+    {% for row in waiting %}
+      <div class="followup-row">
+        <div class="followup-main">
+          <div><strong>{{ row.customer.name }}</strong> <span class="badge badge-brand">در انتظار وعده</span></div>
+          <div class="muted">فاکتور #{{ row.sale.pk }} · {{ row.sale.items_summary }}</div>
+          <div>قسط {{ row.installment.number }} · سررسید {{ row.installment.due_date|jalali }} · وعده <strong>{{ row.promise_date|jalali }}</strong></div>
+          {% if row.last_followup %}<div class="followup-note">آخرین پیگیری: {{ row.last_followup.get_result_display }}{% if row.last_followup.note %} — {{ row.last_followup.note }}{% endif %}</div>{% endif %}
+        </div>
+        <div class="followup-money"><strong>{{ row.remaining|toman }}</strong><small>{{ currency_label }} مانده</small></div>
+        <div class="followup-actions">
+          <a class="btn btn-sm btn-soft" href="{% url 'ledger:payment_create' %}?installment={{ row.installment.pk }}">ثبت پرداخت</a>
+          <button class="btn btn-sm" type="button" data-followup data-id="{{ row.installment.pk }}" data-name="{{ row.customer.name }}" data-amount="{{ row.remaining|toman }}">ثبت نتیجه جدید</button>
+          <button class="btn btn-sm" type="button" data-copy="#msg-{{ row.installment.pk }}">کپی پیام</button>
+          {% if row.wa_phone %}<a class="btn btn-sm" href="https://wa.me/{{ row.wa_phone }}?text={{ row.message|urlencode }}" target="_blank" rel="noopener">واتساپ</a>{% endif %}
+        </div>
+        <textarea id="msg-{{ row.installment.pk }}" class="followup-message" readonly>{{ row.message }}</textarea>
+      </div>
+    {% empty %}
+      <div class="empty">در انتظار موعد وعده‌ای نیست.</div>
+    {% endfor %}
+  {% else %}
+    {% for row in calls %}
+      <div class="followup-row priority-{{ row.priority }}">
+        <div class="followup-main">
+          <div>
+            <strong>{{ row.customer.name }}</strong>
+            <span class="badge {% if row.priority == 0 %}badge-danger{% elif row.priority == 1 %}badge-warn{% else %}badge-brand{% endif %}">{{ row.priority_label }}</span>
+            {% if row.phone %}<a class="ltr" href="tel:{{ row.phone }}">{{ row.phone }}</a>{% endif %}
+          </div>
+          <div class="muted">فاکتور #{{ row.sale.pk }} · {{ row.sale.items_summary }}</div>
+          <div>
+            قسط {{ row.installment.number }} · سررسید {{ row.installment.due_date|jalali }}
+            {% if row.priority == 2 and row.days_until == 0 %}· <strong>سررسید امروز</strong>
+            {% elif row.priority == 2 %}· {{ row.days_until }} روز تا سررسید
+            {% elif row.priority == 0 and row.days_late %}· {{ row.days_late }} روز از وعده گذشته
+            {% elif row.days_late %}· {{ row.days_late }} روز تأخیر{% endif %}
+          </div>
+          {% if row.promise_date %}<div>تاریخ وعده: <strong>{{ row.promise_date|jalali }}</strong></div>{% endif %}
+          {% if row.last_followup %}
+            <div class="followup-note">آخرین پیگیری {{ row.last_followup.followed_at|jalali_datetime }}: {{ row.last_followup.get_result_display }}{% if row.last_followup.note %} — {{ row.last_followup.note }}{% endif %}</div>
+          {% endif %}
+        </div>
+        <div class="followup-money"><strong>{{ row.remaining|toman }}</strong><small>{{ currency_label }} مانده</small></div>
+        <div class="followup-actions">
+          <button class="btn btn-sm btn-primary" type="button" data-followup data-id="{{ row.installment.pk }}" data-name="{{ row.customer.name }}" data-amount="{{ row.remaining|toman }}">ثبت نتیجه تماس</button>
+          <a class="btn btn-sm btn-soft" href="{% url 'ledger:payment_create' %}?installment={{ row.installment.pk }}">ثبت پرداخت قسط</a>
+          <button class="btn btn-sm" type="button" data-copy="#msg-{{ row.installment.pk }}">کپی متن</button>
+          {% if row.wa_phone %}<a class="btn btn-sm" href="https://wa.me/{{ row.wa_phone }}?text={{ row.message|urlencode }}" target="_blank" rel="noopener">باز کردن واتساپ</a>{% endif %}
+        </div>
+        <textarea id="msg-{{ row.installment.pk }}" class="followup-message" readonly>{{ row.message }}</textarea>
+      </div>
+    {% empty %}
+      <div class="empty">امروز تماس اولویتی وجود ندارد. صف تمیز است.</div>
+    {% endfor %}
+  {% endif %}
+</div>
+
+<dialog id="followup-dialog" class="followup-dialog">
+  <form method="post" id="followup-form">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+    <div class="card-head">
+      <div><h3 class="card-title">ثبت نتیجه تماس</h3><div class="card-sub" id="followup-target"></div></div>
+      <button type="button" class="btn btn-sm" data-close-dialog>بستن</button>
+    </div>
+    <div class="form-grid">
+      <div class="field full"><label for="followup-result">نتیجه</label>{{ followup_form.result }}</div>
+      <div class="field full" id="promise-field"><label for="followup-promise">تاریخ وعده پرداخت (شمسی)</label><input id="followup-promise" name="promise_date" class="jalali-date" placeholder="۱۴۰۴/۰۲/۱۰"></div>
+      <div class="field full"><label for="followup-note">یادداشت کوتاه</label><input id="followup-note" name="note" maxlength="500" placeholder="مثلاً پنجشنبه حقوق می‌گیرم کارت به کارت می‌کنم"></div>
+    </div>
+    <div class="actions" style="margin-top:14px">
+      <button class="btn btn-primary" type="submit">ثبت پیگیری</button>
+      <button class="btn" type="button" data-close-dialog>انصراف</button>
+    </div>
+  </form>
+</dialog>
+
+<style>
+  .followup-row { border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:10px; display:grid; grid-template-columns:minmax(0,1fr) 150px 260px; gap:12px; align-items:center; }
+  .followup-row.priority-0 { border-right:4px solid var(--danger); }
+  .followup-row.priority-1 { border-right:4px solid #d97706; }
+  .followup-row.priority-2 { border-right:4px solid #2563eb; }
+  .followup-main > div { margin:2px 0; }
+  .followup-money { text-align:left; }
+  .followup-money strong { display:block; font-size:1.15rem; }
+  .followup-money small { color:var(--muted); }
+  .followup-actions { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+  .followup-note { color:var(--muted); font-size:.86rem; }
+  .followup-message { display:none; }
+  .followup-dialog { width:min(560px, 94vw); border:0; border-radius:14px; padding:18px; }
+  .followup-dialog::backdrop { background:rgba(0,0,0,.45); }
+  @media (max-width:900px) { .followup-row { grid-template-columns:1fr; } .followup-actions { justify-content:flex-start; } .followup-money { text-align:right; } }
+</style>
+<script>
+(function () {
+  "use strict";
+  var dialog = document.getElementById("followup-dialog");
+  var form = document.getElementById("followup-form");
+  var target = document.getElementById("followup-target");
+  var result = document.getElementById("id_result");
+  var promiseField = document.getElementById("promise-field");
+  var promise = document.getElementById("followup-promise");
+  function togglePromise() {
+    var promised = result && result.value === "promised";
+    if (promiseField) promiseField.style.display = promised ? "" : "none";
+    if (promise) promise.required = promised;
+  }
+  if (result) result.addEventListener("change", togglePromise);
+  document.querySelectorAll("[data-followup]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      form.action = "/followups/" + button.getAttribute("data-id") + "/";
+      target.textContent = button.getAttribute("data-name") + " — " + button.getAttribute("data-amount");
+      togglePromise();
+      if (typeof dialog.showModal === "function") dialog.showModal();
+    });
+  });
+  document.querySelectorAll("[data-close-dialog]").forEach(function (button) {
+    button.addEventListener("click", function () { dialog.close(); });
+  });
+  togglePromise();
+  var selected = "{{ selected_installment|default:'' }}";
+  if (selected) {
+    var button = document.querySelector('[data-followup][data-id="' + selected + '"]');
+    if (button) button.click();
+  }
+})();
+</script>
+{% endblock %}

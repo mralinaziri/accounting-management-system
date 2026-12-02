@@ -1,0 +1,248 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}داشبورد | حساب‌درای شخصی{% endblock %}
+{% block page_title %}داشبورد{% endblock %}
+{% block content %}
+
+<div class="hero-note no-print">
+  <div>
+    <strong>امروز {{ today_label }}</strong>
+    <div class="muted">همه محاسبات این صفحه در بک‌اند و با Decimal انجام شده است.</div>
+  </div>
+  <div class="actions">
+    <a class="btn btn-primary" href="{% url 'ledger:sale_create' %}">ثبت فروش</a>
+    <a class="btn" href="{% url 'ledger:payment_create' %}">ثبت پرداخت</a>
+    <a class="btn btn-soft" href="{% url 'ledger:quick_entry' %}">🎙️ ثبت صوتی</a>
+  </div>
+</div>
+
+{% if backup_status.warning %}
+<div class="alert alert-danger no-print" style="margin-top:16px">
+  <strong>هشدار پشتیبان:</strong> {{ backup_status.message }}
+  <a href="{% url 'ledger:backup' %}">مدیریت پشتیبان‌ها</a>
+</div>
+{% else %}
+<div class="alert alert-info no-print" style="margin-top:16px">
+  <strong>پشتیبان سالم:</strong> آخرین نسخه {{ backup_status.latest.created_at|jalali_datetime }}
+  <a href="{% url 'ledger:backup' %}">مدیریت</a>
+</div>
+{% endif %}
+
+{% if commission_reminder %}
+<div class="alert {% if commission_reminder.ready %}alert-warn{% else %}alert-info{% endif %} no-print" style="margin-top:16px">
+  <strong>یادآوری پورسانت {{ commission_reminder.label }}:</strong>
+  {{ commission_reminder.amount|toman }} {{ currency_label }}
+  {% if commission_reminder.ready %}
+    از <strong>{{ commission_reminder.due_date|jalali }}</strong> آماده دریافت است.
+  {% else %}
+    از <strong>{{ commission_reminder.due_date|jalali }}</strong> قابل دریافت می‌شود (اول ماه دوم بعد).
+  {% endif %}
+  <a href="{% url 'ledger:commission_statement' %}">صورت‌حساب و ثبت دریافت</a>
+</div>
+{% endif %}
+
+<div class="card no-print" style="margin-top:16px">
+  <div class="card-head">
+    <div>
+      <h2 class="card-title">☎ پیگیری وصول امروز</h2>
+      <div class="card-sub">{{ followup_queue.counts.calls }} تماس در صف · {{ followup_queue.counts.promise }} وعده امروز/بدقولی · {{ followup_queue.counts.overdue }} معوق</div>
+    </div>
+    <a class="btn btn-sm btn-primary" href="{% url 'ledger:followup_queue' %}">باز کردن صف تماس</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>اولویت</th><th>مشتری</th><th>قسط / مبلغ</th><th>وضعیت</th><th>آخرین پیگیری</th><th></th></tr></thead>
+      <tbody>
+      {% for row in followup_queue.calls|slice:":5" %}
+        <tr>
+          <td><span class="badge {% if row.priority == 0 %}badge-danger{% elif row.priority == 1 %}badge-warn{% else %}badge-brand{% endif %}">{{ row.priority_label }}</span></td>
+          <td><a href="{% url 'ledger:customer_detail' row.customer.pk %}">{{ row.customer.name }}</a>{% if row.phone %}<br><small class="ltr">{{ row.phone }}</small>{% endif %}</td>
+          <td>قسط {{ row.installment.number }}<br><small class="numeric">{{ row.remaining|toman }} {{ currency_label }}</small></td>
+          <td>{% if row.priority == 0 %}وعده {{ row.promise_date|jalali }}{% elif row.days_late %}{{ row.days_late }} روز تأخیر{% else %}سررسید {{ row.installment.due_date|jalali }}{% endif %}</td>
+          <td>{% if row.last_followup %}{{ row.last_followup.get_result_display }}<br><small>{{ row.last_followup.followed_at|jalali_datetime }}</small>{% else %}<span class="muted">ثبت نشده</span>{% endif %}</td>
+          <td><a class="btn btn-sm" href="{% url 'ledger:followup_queue' %}?installment={{ row.installment.pk }}">تماس</a></td>
+        </tr>
+      {% empty %}<tr><td colspan="6" class="empty">امروز تماس اولویتی وجود ندارد.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="grid grid-4" style="margin-top:16px">
+  <div class="card stat">
+    <div class="stat-label">فروش امروز</div>
+    <div class="stat-value">{{ today_sales_total|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">{{ today_sales_count }} فاکتور</div>
+  </div>
+  <div class="card stat accent">
+    <div class="stat-label">فروش این ماه</div>
+    <div class="stat-value">{{ month_sales_total|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">از ابتدای {{ month_label }}</div>
+  </div>
+  <div class="card stat">
+    <div class="stat-label">وصول امروز</div>
+    <div class="stat-value">{{ today_collected|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">این ماه: {{ month_collected|toman }}</div>
+  </div>
+  <div class="card stat warn">
+    <div class="stat-label">مانده طلب پورسانت من</div>
+    <div class="stat-value">{{ commission.payable|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">دریافت‌شده: {{ commission.settled|toman }}</div>
+  </div>
+</div>
+
+<div class="grid grid-2" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head">
+      <div><h2 class="card-title">چک‌های آماده واریز</h2><div class="card-sub">در دست: {{ cheque_stats.received_count }} چک · {{ cheque_stats.received_total|toman }} {{ currency_label }}</div></div>
+      <div class="actions"><a class="btn btn-sm btn-soft" href="{% url 'ledger:cheque_create' %}">+ چک</a><a class="btn btn-sm" href="{% url 'ledger:cheque_list' %}">همه</a></div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>مشتری</th><th>تاریخ چک</th><th>مبلغ</th><th></th></tr></thead>
+        <tbody>
+        {% for cheque in cheque_due %}
+          <tr>
+            <td>{{ cheque.customer.name }}<br><small>{{ cheque.number }}{% if cheque.bank_name %} · {{ cheque.bank_name }}{% endif %}</small></td>
+            <td>{{ cheque.due_date|jalali }}</td>
+            <td class="numeric">{{ cheque.amount|toman }}</td>
+            <td>
+              <form method="post" action="{% url 'ledger:cheque_deposit' cheque.pk %}">{% csrf_token %}
+                <button class="btn btn-sm btn-soft" type="submit">واریز به حساب</button>
+              </form>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" class="empty">چک سررسیدرسیده‌ای برای واریز نیست.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div><h2 class="card-title">اقساط من</h2><div class="card-sub">مانده: {{ my_installments.open_total|toman }} {{ currency_label }} · {{ my_installments.overdue_count }} قسط عقب‌افتاده</div></div>
+      <div class="actions"><a class="btn btn-sm btn-soft" href="{% url 'ledger:my_installment_create' %}">+ قسط</a><a class="btn btn-sm" href="{% url 'ledger:my_installment_list' %}">همه</a></div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>بابت</th><th>سررسید</th><th>مانده</th><th></th></tr></thead>
+        <tbody>
+        {% for item in my_open %}
+          <tr>
+            <td>{{ item.title }}{% if item.creditor %}<br><small>{{ item.creditor }}</small>{% endif %}</td>
+            <td>{{ item.due_date|jalali }}</td>
+            <td class="numeric">{{ item.remaining_amount|toman }}</td>
+            <td>
+              <form method="post" action="{% url 'ledger:my_installment_pay' item.pk %}">{% csrf_token %}
+                <button class="btn btn-sm btn-soft" type="submit">پرداخت شد</button>
+              </form>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" class="empty">قسطی برای خودم ثبت نشده است.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% if anomalies %}
+<div class="card no-print" style="margin-top:16px">
+  <div class="card-head"><h2 class="card-title">هشدارهای کنترل خطا</h2><span class="badge badge-warn">{{ anomalies|length }} مورد</span></div>
+  <div class="grid grid-2">
+    {% for item in anomalies %}
+      <div class="alert {% if item.kind == 'overdue' or item.kind == 'duplicate_payment' %}alert-danger{% else %}alert-warn{% endif %}">
+        <strong>{{ item.title }}</strong><br>
+        {{ item.detail }} <a href="{{ item.link }}">مشاهده</a>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="grid grid-2" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head">
+      <div><h2 class="card-title">ته‌حساب پوز امروز</h2><div class="card-sub">برای مقایسه با برگه ته‌حساب دستگاه</div></div>
+      <a class="btn btn-sm" href="{% url 'ledger:pos_reconciliation' %}">گزارش کامل</a>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>پوز / حساب</th><th>تعداد</th><th>جمع</th></tr></thead>
+        <tbody>
+        {% for row in pos_today %}
+          <tr><td>{{ row.pos_name|default:"بدون پوز" }}</td><td>{{ row.count }}</td><td class="numeric">{{ row.total|toman }}</td></tr>
+        {% empty %}
+          <tr><td colspan="3" class="empty">پرداختی برای امروز ثبت نشده است.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div><h2 class="card-title">اقساط معوق</h2><div class="card-sub">{{ overdue_count }} قسط سررسیدگذشته</div></div>
+      <a class="btn btn-sm" href="{% url 'ledger:installment_list' %}?status=overdue">همه اقساط</a>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>مشتری</th><th>سررسید</th><th>مانده</th><th></th></tr></thead>
+        <tbody>
+        {% for item in overdue %}
+          <tr>
+            <td>{{ item.sale.customer.name }}</td>
+            <td>{{ item.due_date|jalali }}</td>
+            <td class="numeric">{{ item.remaining_amount|toman }}</td>
+            <td><a class="btn btn-sm" href="{% url 'ledger:reminder' item.pk %}">یادآوری</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" class="empty">قسط معوقی وجود ندارد. خوب است!</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="grid grid-2" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">آخرین فروش‌ها</h2><a class="btn btn-sm" href="{% url 'ledger:sale_list' %}">همه</a></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>مشتری / کالا</th><th>مبلغ</th><th>وضعیت</th></tr></thead>
+        <tbody>
+        {% for sale in recent_sales %}
+          <tr>
+            <td><a href="{% url 'ledger:sale_detail' sale.pk %}">{{ sale.customer.name }}</a><br><small>{{ sale.product_name }}</small></td>
+            <td class="numeric">{{ sale.total_amount|toman }}</td>
+            <td><span class="badge {{ sale.status|status_badge }}">{{ sale.get_status_display }}</span></td>
+          </tr>
+        {% empty %}<tr><td colspan="3" class="empty">هنوز فروشی ثبت نشده است.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">آخرین پرداخت‌ها</h2><a class="btn btn-sm" href="{% url 'ledger:payment_list' %}">همه</a></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>مشتری</th><th>مبلغ</th><th>روش / پوز</th></tr></thead>
+        <tbody>
+        {% for payment in recent_payments %}
+          <tr>
+            <td>{{ payment.customer.name }}{% if not payment.sale_id %}<br><span class="badge badge-warn">بدون فروش</span>{% endif %}</td>
+            <td class="numeric">{{ payment.amount|toman }}</td>
+            <td>{{ payment.get_method_display }}{% if payment.pos_name %}<br><small>{{ payment.pos_name }}</small>{% endif %}</td>
+          </tr>
+        {% empty %}<tr><td colspan="3" class="empty">هنوز پرداختی ثبت نشده است.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

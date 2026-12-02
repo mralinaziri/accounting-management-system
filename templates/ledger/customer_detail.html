@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}{{ customer.name }}{% endblock %}
+{% block page_title %}{{ customer.name }}{% endblock %}
+{% block top_actions %}
+<a class="btn btn-sm" href="{% url 'ledger:customer_edit' customer.pk %}">ویرایش</a>
+<a class="btn btn-sm btn-primary" href="{% url 'ledger:sale_create' %}?customer={{ customer.pk }}">فروش جدید</a>
+{% endblock %}
+{% block content %}
+<div class="grid grid-3">
+  <div class="card stat"><div class="stat-label">جمع فروش</div><div class="stat-value">{{ totals.total_sales|toman }} <small>{{ currency_label }}</small></div></div>
+  <div class="card stat accent"><div class="stat-label">جمع پرداخت</div><div class="stat-value">{{ totals.total_paid|toman }}</div></div>
+  <div class="card stat {% if totals.balance > 0 %}warn{% endif %}"><div class="stat-label">مانده بدهی</div><div class="stat-value">{{ totals.balance|toman }}</div><div class="stat-note">فقط محاسبه بک‌اند</div></div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h2 class="card-title">اطلاعات تماس</h2>
+  <dl class="kv">
+    <dt>تلفن</dt><dd class="ltr">{{ customer.phone|default:"—" }}</dd>
+    <dt>کد ملی</dt><dd class="ltr">{{ customer.national_code|default:"—" }}</dd>
+    <dt>کد پستی</dt><dd class="ltr">{{ customer.postal_code|default:"—" }}</dd>
+    <dt>آدرس</dt><dd>{{ customer.address|default:"—" }}</dd>
+    <dt>یادداشت</dt><dd>{{ customer.note|default:"—"|linebreaksbr }}</dd>
+  </dl>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="card-title">فروش‌ها</h2><a class="btn btn-sm" href="{% url 'ledger:sale_create' %}?customer={{ customer.pk }}">+ فروش</a></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>تاریخ</th><th>کالا</th><th>مبلغ</th><th>پرداخت‌شده</th><th>وضعیت</th></tr></thead>
+    <tbody>{% for sale in sales %}<tr>
+      <td><a href="{% url 'ledger:sale_detail' sale.pk %}">{{ sale.pk }}</a></td><td>{{ sale.sale_datetime|jalali }}</td><td>{{ sale.product_name }}</td>
+      <td class="numeric">{{ sale.total_amount|toman }}</td><td class="numeric">{{ sale.paid_amount|toman }}</td>
+      <td><span class="badge {{ sale.status|status_badge }}">{{ sale.get_status_display }}</span></td>
+    </tr>{% empty %}<tr><td colspan="6" class="empty">فروشی ثبت نشده است.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+
+<div class="grid grid-2" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">اقساط</h2></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>فروش</th><th>سررسید</th><th>مانده</th><th>وضعیت</th><th></th></tr></thead>
+      <tbody>{% for item in installments %}<tr>
+        <td>{{ item.sale.product_name }}</td><td>{{ item.due_date|jalali }}</td><td class="numeric">{{ item.remaining_amount|toman }}</td>
+        <td>{% if item.remaining_amount <= 0 %}<span class="badge badge-ok">پرداخت‌شده</span>{% elif item.is_overdue %}<span class="badge badge-danger">معوق</span>{% else %}<span class="badge">در انتظار</span>{% endif %}</td>
+        <td><a class="btn btn-sm" href="{% url 'ledger:reminder' item.pk %}">یادآوری</a></td>
+      </tr>{% empty %}<tr><td colspan="5" class="empty">قسطی ندارد.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">پرداخت‌ها</h2><a class="btn btn-sm" href="{% url 'ledger:payment_create' %}?customer={{ customer.pk }}">+ پرداخت</a></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>تاریخ</th><th>مبلغ</th><th>روش</th><th>فروش</th></tr></thead>
+      <tbody>{% for payment in payments %}<tr>
+        <td>{{ payment.paid_at|jalali }}</td><td class="numeric">{{ payment.amount|toman }}</td><td>{{ payment.get_method_display }}</td>
+        <td>{% if payment.sale_id %}<a href="{% url 'ledger:sale_detail' payment.sale_id %}">#{{ payment.sale_id }}</a>{% else %}<span class="badge badge-warn">مرتبط‌نشده</span>{% endif %}</td>
+      </tr>{% empty %}<tr><td colspan="4" class="empty">پرداختی ندارد.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</div>
+{% endblock %}

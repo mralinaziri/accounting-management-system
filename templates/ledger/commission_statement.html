@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}صورت‌حساب پورسانت{% endblock %}
+{% block page_title %}صورت‌حساب پورسانت من{% endblock %}
+{% block top_actions %}
+<a class="btn btn-sm" href="{% url 'ledger:commission_export' %}?{{ request.GET.urlencode }}">Excel/CSV</a>
+<button class="btn btn-sm" onclick="window.print()">چاپ / PDF</button>
+{% endblock %}
+{% block content %}
+<div class="card print-only" style="margin-bottom:14px">
+  <h2>{{ app_settings.store_name }}</h2>
+  <div>صورت‌حساب پورسانت — {{ range_label }}</div>
+</div>
+<div class="grid grid-4">
+  <div class="card stat"><div class="stat-label">پورسانت محاسبه‌شده</div><div class="stat-value">{{ totals.earned|toman }} <small>{{ currency_label }}</small></div></div>
+  <div class="card stat danger"><div class="stat-label">کسورات برگشتی</div><div class="stat-value">{{ totals.reversed|toman }}</div></div>
+  <div class="card stat accent"><div class="stat-label">دریافت‌شده</div><div class="stat-value">{{ totals.settled|toman }}</div></div>
+  <div class="card stat warn"><div class="stat-label">مانده طلب من</div><div class="stat-value">{{ totals.payable|toman }}</div></div>
+</div>
+
+{% if payout_reminders %}
+<div class="card" style="margin-top:16px">
+  <div class="card-head">
+    <div><h2 class="card-title">زمان دریافت پورسانت</h2><div class="card-sub">پورسانت هر ماه، اول ماه دوم بعد قابل دریافت است؛ مثال: پورسانت آبان، اول دی.</div></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ماه فروش</th><th>پورسانت خالص</th><th>تسویه‌شده</th><th>مانده</th><th>زمان دریافت</th><th>وضعیت</th></tr></thead>
+    <tbody>
+    {% for item in payout_reminders %}
+      <tr>
+        <td>{{ item.label }}</td>
+        <td class="numeric">{{ item.earned|toman }}</td>
+        <td class="numeric">{{ item.settled|toman }}</td>
+        <td class="numeric">{{ item.amount|toman }}</td>
+        <td>{{ item.due_date|jalali }}</td>
+        <td>{% if item.ready %}<span class="badge badge-warn">آماده دریافت</span>{% else %}<span class="badge">در انتظار</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endif %}
+
+<div class="card no-print" style="margin-top:16px">
+  <form method="get" class="filters">
+    <div class="field"><label>از تاریخ</label><input name="from" value="{{ request.GET.from }}" placeholder="۱۴۰۳/۰۱/۰۱"></div>
+    <div class="field"><label>تا تاریخ</label><input name="to" value="{{ request.GET.to }}" placeholder="۱۴۰۳/۱۲/۲۹"></div>
+    <div class="actions"><button class="btn btn-primary">اعمال</button><a class="btn" href="{% url 'ledger:commission_statement' %}">همه</a></div>
+  </form>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="card-title">ریز فروش‌ها</h2><span class="card-sub">{{ range_label }}</span></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>تاریخ</th><th>مشتری</th><th>کالا</th><th>فروشنده</th><th>مبلغ</th><th>نرخ</th><th>مبنا</th><th>پورسانت</th><th>برگشتی</th><th>خالص</th><th>زمان دریافت</th><th>وضعیت</th></tr></thead>
+    <tbody>
+    {% for sale in sales %}
+      <tr>
+        <td>{{ sale.pk }}</td><td>{{ sale.sale_datetime|jalali }}</td><td>{{ sale.customer.name }}</td><td>{{ sale.product_name }}</td>
+        <td>{% if sale.seller_is_self %}خودم{% else %}{{ sale.seller.name }}{% endif %}</td>
+        <td class="numeric">{{ sale.total_amount|toman }}</td><td>{{ sale.commission_rate|percent }}</td>
+        <td class="numeric">{{ sale.commission_base_amount|toman }}</td><td class="numeric">{{ sale.commission_amount|toman }}</td>
+        <td class="numeric" style="color:var(--danger)">{{ sale.commission_reversed|toman }}</td><td class="numeric">{{ sale.net_commission|toman }}</td>
+        <td>{{ sale.commission_due_date|jalali }}</td>
+        <td>{{ sale.get_status_display }}</td>
+      </tr>
+    {% empty %}<tr><td colspan="13" class="empty">فروشی در این بازه نیست.</td></tr>{% endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th colspan="8">جمع این بازه</th><th class="numeric">{{ total_commission|toman }}</th><th class="numeric">{{ total_reversed|toman }}</th><th class="numeric">{{ net_commission|toman }}</th><th colspan="2"></th></tr>
+    </tfoot>
+  </table></div>
+</div>
+
+<div class="grid grid-2" style="margin-top:16px">
+  <div class="card no-print">
+    <h2 class="card-title">ثبت دریافت پورسانت از فروشگاه</h2>
+    <form method="post">
+      {% csrf_token %}
+      <div class="form-grid">
+        <div class="field"><label>{{ form.settled_date.label }}</label>{{ form.settled_date }}{{ form.settled_date.errors }}</div>
+        <div class="field"><label>{{ form.amount.label }} ({{ currency_label }})</label>{{ form.amount }}{{ form.amount.errors }}</div>
+        <div class="field"><label>{{ form.reference.label }}</label>{{ form.reference }}{{ form.reference.errors }}</div>
+        <div class="field"><label>{{ form.period_month.label }}</label>{{ form.period_month }}{{ form.period_month.errors }}<span class="helptext">{{ form.period_month.help_text }}</span></div>
+        <div class="field full"><label>{{ form.note.label }}</label>{{ form.note }}{{ form.note.errors }}</div>
+      </div>
+      <div class="actions" style="margin-top:12px"><button class="btn btn-primary">ثبت تسویه</button></div>
+    </form>
+  </div>
+  <div class="card">
+    <h2 class="card-title">تسویه‌های ثبت‌شده</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>تاریخ</th><th>مبلغ</th><th>مرجع</th><th>توضیح</th></tr></thead>
+      <tbody>{% for s in settlements %}<tr><td>{{ s.settled_at|jalali }}</td><td class="numeric">{{ s.amount|toman }}</td><td>{{ s.reference|default:"—" }}</td><td>{{ s.note|default:"—" }}</td></tr>{% empty %}<tr><td colspan="4" class="empty">تسویه‌ای ثبت نشده است.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</div>
+
+<div class="card no-print" style="margin-top:16px">
+  <div class="card-head">
+    <div><h2 class="card-title">قفل دوره</h2><div class="card-sub">وقتی پورسانت یک ماه تسویه شد، آن ماه قفل می‌شود؛ ویرایش فقط با باز کردن قفل و ثبت دلیل.</div></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ماه</th><th>وضعیت</th><th></th></tr></thead>
+    <tbody>
+    {% for month in months %}
+      <tr>
+        <td>{{ month.label }}</td>
+        <td>
+          {% if month.lock and month.lock.active %}<span class="badge badge-warn">قفل</span>
+          {% elif month.lock %}<span class="badge">باز شده{% if month.lock.unlock_reason %} — {{ month.lock.unlock_reason|truncatechars:40 }}{% endif %}</span>
+          {% else %}<span class="badge badge-ok">باز</span>{% endif %}
+        </td>
+        <td class="table-actions">
+          {% if month.lock and month.lock.active %}
+            <a class="btn btn-sm" href="{% url 'ledger:period_unlock' month.lock.pk %}">باز کردن قفل</a>
+          {% else %}
+            <form method="post" action="{% url 'ledger:period_lock' %}" style="display:inline" onsubmit="return confirm('دوره {{ month.label }} قفل شود؟')">{% csrf_token %}
+              <input type="hidden" name="year" value="{{ month.year }}">
+              <input type="hidden" name="month" value="{{ month.month }}">
+              <button class="btn btn-sm btn-soft" type="submit">قفل کردن</button>
+            </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}کالاها{% endblock %}
+{% block page_title %}کالاها{% endblock %}
+{% block top_actions %}<a class="btn btn-primary btn-sm" href="{% url 'ledger:product_create' %}">+ کالای جدید</a>{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="table-wrap"><table>
+    <thead><tr><th>نام</th><th>برند</th><th>مدل</th><th>دسته</th><th>قیمت پیش‌فرض</th><th></th></tr></thead>
+    <tbody>{% for p in products %}<tr>
+      <td>{{ p.name }}</td><td>{{ p.brand|default:"—" }}</td><td>{{ p.model|default:"—" }}</td><td>{{ p.category|default:"—" }}</td>
+      <td class="numeric">{{ p.default_price|toman }} {{ currency_label }}</td>
+      <td class="table-actions">
+        <form method="post" action="{% url 'ledger:product_delete' p.pk %}" style="display:inline" onsubmit="return confirm('این کالا به سطل بازیافت برود؟')">{% csrf_token %}
+          <button class="btn btn-sm" type="submit">حذف</button>
+        </form>
+      </td>
+    </tr>{% empty %}<tr><td colspan="6" class="empty">کالایی ثبت نشده است. کالاهای قبلی هنگام ثبت فروش پیشنهاد می‌شوند.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

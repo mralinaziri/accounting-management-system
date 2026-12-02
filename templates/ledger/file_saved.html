@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}فایل ذخیره شد{% endblock %}
+{% block page_title %}فایل ذخیره شد{% endblock %}
+{% block content %}
+<div class="card" style="max-width:720px">
+  <h2 class="card-title">فایل با موفقیت ذخیره شد</h2>
+  <p>این نسخه دسکتاپ فایل‌ها را مستقیماً در پوشه Downloads ذخیره می‌کند:</p>
+  <p class="ltr" style="background:var(--surface-2);padding:10px;border-radius:10px;direction:ltr">{{ path }}</p>
+  <div class="actions" style="margin-top:14px">
+    <a class="btn btn-primary" href="javascript:history.back()">بازگشت</a>
+    <a class="btn" href="{% url 'ledger:dashboard' %}">داشبورد</a>
+  </div>
+  <p class="muted" style="margin-top:12px">اگر این پوشه در دسترس نیست، از منوی تنظیمات پشتیبان‌گیری را دوباره بگیرید یا فایل را از مسیر بالا کپی کنید.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}اسکن رسید پوز{% endblock %}
+{% block page_title %}خواندن رسید پوز{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <p>عکس رسید کاغذی یا اسکرین‌شات واریز را انتخاب کنید. هوش مصنوعی مبلغ، تاریخ، ساعت، بانک/پوز و شماره پیگیری را می‌خواند و فرم پرداخت را <strong>پیش‌پر</strong> می‌کند؛ هیچ پرداختی خودکار ثبت نمی‌شود.</p>
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <div class="field">
+      <label for="receipt-image">عکس رسید</label>
+      <input type="file" name="image" id="receipt-image" accept="image/*" required>
+    </div>
+    <img id="receipt-preview" class="receipt-preview" style="display:none" alt="پیش‌نمایش رسید">
+    <div class="alert alert-warn" style="margin-top:12px">شماره کارت را هنگام ارسال نپوشانید؟ هوش مصنوعی دستور دارد شماره کامل کارت را برنگرداند، اما برای امنیت بیشتر می‌توانید بخشی از شماره را بپوشانید.</div>
+    <div class="actions" style="margin-top:14px"><button class="btn btn-primary">خواندن رسید</button><a class="btn" href="{% url 'ledger:payment_create' %}">ورود دستی</a></div>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}نیازمند رسیدگی{% endblock %}
+{% block page_title %}نیازمند رسیدگی{% endblock %}
+{% block content %}
+<div class="hero-note no-print">
+  <div>
+    <strong>{{ items|length }} مورد باز</strong>
+    <div class="muted">همه چیزهایی که هنوز تمام نشده‌اند یا ممکن است اشتباه باشند، در یک جا.</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'ledger:payment_list' %}?unlinked=1">پرداخت‌های بدون فروش</a>
+    <a class="btn" href="{% url 'ledger:import_list' %}">عکس‌های در انتظار</a>
+    <a class="btn" href="{% url 'ledger:installment_list' %}?status=overdue">اقساط معوق</a>
+  </div>
+</div>
+
+{% if counts %}
+<div class="grid grid-4" style="margin:16px 0">
+  <div class="card stat"><div class="stat-label">پرداخت بدون فروش</div><div class="stat-value">{{ counts.unlinked_payment|default:0 }}</div></div>
+  <div class="card stat"><div class="stat-label">ردیف عکس تأییدنشده</div><div class="stat-value">{{ counts.import_pending|default:0 }}</div></div>
+  <div class="card stat warn"><div class="stat-label">اقساط معوق</div><div class="stat-value">{{ counts.overdue_installment|default:0 }}</div></div>
+  <div class="card stat warn"><div class="stat-label">احتمال تکرار / برنامه ناقص</div><div class="stat-value">{{ counts.duplicate_payment|default:0 }} / {{ counts.plan_issues|default:0 }}</div></div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-head"><h2 class="card-title">فهرست موارد</h2></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>مورد</th><th>توضیح</th><th></th></tr></thead>
+      <tbody>
+      {% for item in items %}
+        <tr>
+          <td>
+            {% if item.severity == 'danger' %}<span class="badge badge-danger">مهم</span>
+            {% elif item.severity == 'warn' %}<span class="badge badge-warn">بررسی</span>
+            {% else %}<span class="badge">باز</span>{% endif %}
+            {{ item.title }}
+          </td>
+          <td>{{ item.detail }}</td>
+          <td class="table-actions"><a class="btn btn-sm btn-soft" href="{{ item.link }}">{{ item.action }}</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="3" class="empty">چیزی برای رسیدگی نیست. همه حساب‌ها مرتب است.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

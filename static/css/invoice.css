@@ -1,0 +1,369 @@
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #dfe3e8;
+  color: #111;
+  direction: rtl;
+  font-family: Vazirmatn, Tahoma, Arial, sans-serif;
+}
+
+body {
+  font-size: 8.5pt;
+}
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: #1f2937;
+  color: #fff;
+  font-family: Tahoma, Arial, sans-serif;
+  font-size: 12px;
+}
+
+.toolbar button {
+  border: 1px solid #fff;
+  border-radius: 6px;
+  padding: 4px 14px;
+  background: #fff;
+  color: #111;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.sheet {
+  width: 210mm;
+  min-height: 297mm;
+  margin: 8mm auto;
+  background: #fff;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.2);
+}
+
+.copy {
+  width: 210mm;
+  height: 148mm;
+  padding: 4mm 6mm 3mm;
+  overflow: hidden;
+  position: relative;
+  background: #fff;
+}
+
+.sheet.long .copy {
+  height: auto;
+  min-height: 148mm;
+  overflow: visible;
+  break-inside: auto;
+  page-break-inside: auto;
+  page-break-after: always;
+}
+
+.sheet.long .copy:last-child {
+  page-break-after: auto;
+}
+
+.copy.filled {
+  border-bottom: 1px dashed #9ca3af;
+}
+
+.copy::before {
+  content: "";
+  position: absolute;
+  inset: 2mm;
+  border: 1px solid #9ca3af;
+  pointer-events: none;
+}
+
+.copy-inner {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.invoice-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 5mm;
+  border-bottom: 1.4px solid #111;
+  padding-bottom: 1.5mm;
+}
+
+.shop-name {
+  font-size: 13pt;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.shop-sub {
+  margin-top: 0.5mm;
+  font-size: 6.8pt;
+  color: #374151;
+}
+
+.shop-contact {
+  margin-top: 0.7mm;
+  font-size: 6.5pt;
+  color: #374151;
+}
+
+.invoice-title {
+  min-width: 46mm;
+  text-align: left;
+  font-size: 7.5pt;
+  line-height: 1.55;
+}
+
+.invoice-title strong {
+  display: block;
+  font-size: 11pt;
+}
+
+.meta-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 3mm;
+  margin: 1.5mm 0;
+  font-size: 6.8pt;
+}
+
+.copy-label {
+  font-weight: 700;
+  color: #111;
+}
+
+.buyer-box {
+  border: 1px solid #6b7280;
+  padding: 1.2mm 2mm;
+  margin-bottom: 1.5mm;
+}
+
+.buyer-grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 1fr 1fr;
+  gap: 0.6mm 3mm;
+  font-size: 6.8pt;
+  line-height: 1.55;
+}
+
+.buyer-grid .wide {
+  grid-column: span 2;
+}
+
+.field-line {
+  display: flex;
+  gap: 1.5mm;
+  min-height: 4mm;
+  align-items: baseline;
+}
+
+.field-line b {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.field-line span {
+  flex: 1;
+  border-bottom: 1px dotted #6b7280;
+  min-height: 3.5mm;
+  padding: 0 1mm;
+  font-weight: 600;
+}
+
+.field-line span.empty {
+  border-bottom: 1px dotted #9ca3af;
+}
+
+table.items {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 6.8pt;
+}
+
+table.items th,
+table.items td {
+  border: 1px solid #6b7280;
+  padding: 0.7mm 1mm;
+  height: 6.1mm;
+  text-align: center;
+  vertical-align: middle;
+}
+
+table.items th {
+  background: #e5e7eb;
+  font-weight: 700;
+}
+
+table.items td.desc {
+  text-align: right;
+}
+
+table.items .num {
+  width: 8mm;
+}
+
+table.items .count {
+  width: 14mm;
+}
+
+table.items .price {
+  width: 28mm;
+}
+
+table.items .sum {
+  width: 27mm;
+}
+
+table.items .discount {
+  width: 18mm;
+}
+
+@media print {
+  table.items thead {
+    display: table-header-group;
+  }
+  table.items tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .totals-row,
+  .words,
+  .signatures {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+.totals-row {
+  display: flex;
+  gap: 3mm;
+  margin-top: 1.5mm;
+}
+
+.payment-box {
+  flex: 1;
+  border: 1px solid #6b7280;
+  padding: 1mm 2mm;
+  font-size: 6.5pt;
+}
+
+.payment-box .checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5mm 3mm;
+  margin-top: 0.6mm;
+}
+
+.check-item {
+  white-space: nowrap;
+}
+
+.check-box {
+  display: inline-block;
+  width: 2.5mm;
+  height: 2.5mm;
+  border: 1px solid #374151;
+  margin-left: 1mm;
+  vertical-align: -0.4mm;
+  text-align: center;
+  font-size: 6pt;
+  line-height: 2.3mm;
+}
+
+.totals-box {
+  width: 76mm;
+  border: 1px solid #374151;
+  font-size: 7pt;
+}
+
+.totals-box .line {
+  display: flex;
+  justify-content: space-between;
+  gap: 3mm;
+  padding: 0.7mm 1.5mm;
+  border-bottom: 1px dotted #9ca3af;
+}
+
+.totals-box .line:last-child {
+  border-bottom: 0;
+  font-weight: 800;
+  font-size: 8pt;
+  background: #f3f4f6;
+}
+
+.words {
+  margin-top: 1mm;
+  font-size: 6.5pt;
+  min-height: 4mm;
+}
+
+.terms {
+  margin-top: auto;
+  padding-top: 1mm;
+  border-top: 1px solid #9ca3af;
+  font-size: 5.6pt;
+  color: #374151;
+  line-height: 1.45;
+}
+
+.signatures {
+  display: flex;
+  justify-content: space-between;
+  gap: 8mm;
+  margin-top: 1mm;
+  font-size: 6.5pt;
+}
+
+.signature {
+  width: 50%;
+  min-height: 12mm;
+  border: 1px dashed #9ca3af;
+  padding: 1mm 2mm;
+}
+
+.signature b {
+  display: block;
+  margin-bottom: 6mm;
+}
+
+.copy.filled .signature {
+  border-style: solid;
+  border-color: #d1d5db;
+}
+
+@media print {
+  html,
+  body {
+    background: #fff;
+  }
+
+  .toolbar {
+    display: none !important;
+  }
+
+  .sheet {
+    margin: 0;
+    box-shadow: none;
+  }
+
+  .copy {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

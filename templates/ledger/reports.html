@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}گزارش‌ها{% endblock %}
+{% block page_title %}گزارش‌ها{% endblock %}
+{% block top_actions %}
+<a class="btn btn-sm" href="{% url 'ledger:report_export' %}?{% querystring table='sales' %}">CSV فروش</a>
+<a class="btn btn-sm" href="{% url 'ledger:report_export' %}?{% querystring table='payments' %}">CSV پرداخت</a>
+<a class="btn btn-sm" href="{% url 'ledger:report_export' %}?{% querystring table='customers' %}">CSV مشتریان</a>
+<a class="btn btn-sm" href="{% url 'ledger:report_export' %}?{% querystring table='installments' %}">CSV اقساط</a>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <form method="get" class="filters">
+    <div class="field"><label>از تاریخ</label><input name="from" value="{{ request.GET.from }}" placeholder="۱۴۰۳/۰۱/۰۱"></div>
+    <div class="field"><label>تا تاریخ</label><input name="to" value="{{ request.GET.to }}" placeholder="۱۴۰۳/۱۲/۲۹"></div>
+    <div class="field"><label>فروشنده</label><select name="seller"><option value="">همه</option>{% for s in sellers %}<option value="{{ s.pk }}" {% if request.GET.seller == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label>مشتری</label><select name="customer"><option value="">همه</option>{% for c in customers %}<option value="{{ c.pk }}" {% if request.GET.customer == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label>پوز</label><select name="pos"><option value="">همه</option>{% for p in pos_devices %}<option value="{{ p.pk }}" {% if request.GET.pos == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label>نوع فروش</label><select name="sale_type"><option value="">همه</option><option value="self" {% if request.GET.sale_type == 'self' %}selected{% endif %}>خودم</option><option value="other" {% if request.GET.sale_type == 'other' %}selected{% endif %}>دیگران</option></select></div>
+    <div class="actions"><button class="btn btn-primary">اعمال فیلتر</button><a class="btn" href="{% url 'ledger:reports' %}">پاک‌کردن</a></div>
+  </form>
+  <div class="card-sub">{{ range_label }}</div>
+</div>
+
+<div class="grid grid-4" style="margin-top:16px">
+  <div class="card stat"><div class="stat-label">جمع فروش</div><div class="stat-value">{{ sales_total|toman }}</div><div class="stat-note">{{ sales_count }} فروش</div></div>
+  <div class="card stat accent"><div class="stat-label">جمع پرداخت</div><div class="stat-value">{{ payments_total|toman }}</div><div class="stat-note">{{ payments_count }} پرداخت</div></div>
+  <div class="card stat"><div class="stat-label">تعداد محصولات</div><div class="stat-value">{{ top_products|length }}</div><div class="stat-note">در جدول پرفروش‌ها</div></div>
+  <div class="card stat warn"><div class="stat-label">بازه گزارش</div><div class="stat-value" style="font-size:1.05rem">{{ range_label }}</div></div>
+</div>
+
+<div class="grid grid-2" style="margin-top:16px">
+  <div class="card">
+    <h2 class="card-title">پرفروش‌ترین کالاها</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>کالا</th><th>تعداد</th><th>جمع مبلغ</th></tr></thead>
+      <tbody>{% for item in top_products %}<tr><td>{{ item.product_name }}</td><td>{{ item.count }}</td><td class="numeric">{{ item.total|toman }}</td></tr>{% empty %}<tr><td colspan="3" class="empty">داده‌ای نیست.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <div class="card">
+    <h2 class="card-title">فروش روزانه</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>تاریخ</th><th>تعداد</th><th>جمع</th></tr></thead>
+      <tbody>{% for day in daily %}<tr><td>{{ day.sale_datetime__date|jalali }}</td><td>{{ day.count }}</td><td class="numeric">{{ day.total|toman }}</td></tr>{% empty %}<tr><td colspan="3" class="empty">داده‌ای نیست.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="card-title">فروش‌ها (نمونه ۳۰ مورد آخر)</h2><span class="card-sub">{{ range_label }}</span></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>تاریخ</th><th>مشتری</th><th>کالا</th><th>فروشنده</th><th>مبلغ</th><th>پورسانت</th><th>وضعیت</th></tr></thead>
+    <tbody>{% for sale in sales %}<tr>
+      <td>{{ sale.pk }}</td><td>{{ sale.sale_datetime|jalali }}</td><td>{{ sale.customer.name }}</td><td>{{ sale.product_name }}</td>
+      <td>{% if sale.seller_is_self %}خودم{% else %}{{ sale.seller.name }}{% endif %}</td><td class="numeric">{{ sale.total_amount|toman }}</td>
+      <td class="numeric">{{ sale.net_commission|toman }}</td><td><span class="badge {{ sale.status|status_badge }}">{{ sale.get_status_display }}</span></td>
+    </tr>{% empty %}<tr><td colspan="8" class="empty">داده‌ای نیست.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="card-title">پرداخت‌ها (نمونه ۳۰ مورد آخر)</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>تاریخ</th><th>مشتری</th><th>مبلغ</th><th>روش</th><th>پوز</th><th>فروش</th></tr></thead>
+    <tbody>{% for payment in payments %}<tr>
+      <td>{{ payment.pk }}</td><td>{{ payment.paid_at|jalali_datetime }}</td><td>{{ payment.customer.name }}</td><td class="numeric">{{ payment.amount|toman }}</td>
+      <td>{{ payment.get_method_display }}</td><td>{{ payment.pos_name|default:"—" }}</td><td>{{ payment.sale_id|default:"مرتبط‌نشده" }}</td>
+    </tr>{% empty %}<tr><td colspan="7" class="empty">داده‌ای نیست.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

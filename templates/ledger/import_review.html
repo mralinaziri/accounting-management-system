@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}بازبینی صفحه {{ page.pk }}{% endblock %}
+{% block page_title %}بازبینی ردیف‌های عکس{% endblock %}
+{% block top_actions %}
+<a class="btn btn-sm" href="{% url 'ledger:import_list' %}">همه صفحه‌ها</a>
+{% endblock %}
+{% block content %}
+<div class="alert alert-warn">
+  <strong>این ردیف‌ها هنوز در دفتر اصلی نیستند.</strong>
+  عکس سمت راست را با ردیف‌ها مقایسه کنید، موارد اشتباه را اصلاح یا حذف کنید و بعد ثبت نهایی را بزنید.
+  واحد تومان/ریال و مبلغ‌های مبهم را با دقت بررسی کنید.
+</div>
+
+<div class="grid grid-4" style="margin-top:14px">
+  <div class="card stat"><div class="stat-label">در انتظار تأیید</div><div class="stat-value">{{ counts.pending }}</div></div>
+  <div class="card stat accent"><div class="stat-label">تأییدشده</div><div class="stat-value">{{ counts.approved }}</div></div>
+  <div class="card stat"><div class="stat-label">ثبت‌شده در دفتر</div><div class="stat-value">{{ counts.committed }}</div></div>
+  <div class="card stat danger"><div class="stat-label">ردشده</div><div class="stat-value">{{ counts.rejected }}</div></div>
+</div>
+
+<div class="import-layout" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head">
+      <h2 class="card-title">عکس صفحه دفتر</h2>
+      <span class="badge">{{ page.get_status_display }}</span>
+    </div>
+    {% if page.image %}
+      <img class="page-image" src="{{ page.image.url }}" alt="عکس صفحه دفتر" data-zoom="{{ page.image.url }}">
+      <p class="muted" style="margin-top:8px">برای بزرگ‌نمایی روی عکس کلیک کنید.</p>
+    {% else %}
+      <p class="muted">عکسی برای این صفحه موجود نیست.</p>
+    {% endif %}
+    <dl class="kv" style="margin-top:10px">
+      <dt>آپلود</dt><dd>{{ page.created_at|jalali_datetime }}</dd>
+      <dt>پردازش</dt><dd>{{ page.processed_at|jalali_datetime|default:"—" }}</dd>
+    </dl>
+    {% if page.error %}<div class="alert alert-danger" style="margin-top:10px">{{ page.error }}</div>{% endif %}
+    {% if page.status != 'reviewed' or not page.rows.exists %}
+      <form method="post" action="{% url 'ledger:import_process' page.pk %}" style="margin-top:10px">
+        {% csrf_token %}
+        <button class="btn btn-soft">پردازش دوباره با هوش مصنوعی</button>
+      </form>
+    {% endif %}
+    <form method="post" action="{% url 'ledger:import_delete' page.pk %}" data-confirm="صفحه و همه ردیف‌های بازبینی آن حذف شوند؟" style="margin-top:10px">
+      {% csrf_token %}
+      <input type="hidden" name="confirm" value="1">
+      <button class="btn btn-danger btn-sm">حذف این صفحه</button>
+    </form>
+  </div>
+
+  <div>
+    {% for row, form in row_forms %}
+      {% if row.status == 'committed' %}
+        <div class="row-editor">
+          <div class="card-head" style="margin-bottom:6px">
+            <strong>ردیف {{ forloop.counter }}</strong>
+            <span class="badge badge-ok">در دفتر ثبت شد</span>
+          </div>
+          <div>
+            {{ row.get_kind_display }} · {{ row.customer_name|default:"بدون نام" }}
+            {% if row.product_name %} · {{ row.product_name }}{% endif %}
+            · <span class="numeric">{{ row.amount|toman }}</span> {{ row.get_currency_display|default:currency_label }}
+          </div>
+          <div class="row-actions">
+            {% if row.committed_sale %}<a class="btn btn-sm" href="{% url 'ledger:sale_detail' row.committed_sale.pk %}">مشاهده فروش #{{ row.committed_sale.pk }}</a>{% endif %}
+            {% if row.committed_payment %}<a class="btn btn-sm" href="{% url 'ledger:payment_edit' row.committed_payment.pk %}">مشاهده پرداخت #{{ row.committed_payment.pk }}</a>{% endif %}
+            <a class="btn btn-sm" href="{% url 'ledger:import_review' page.pk %}">عکس صفحه #{{ page.pk }}</a>
+          </div>
+        </div>
+      {% else %}
+        <form method="post" action="{% url 'ledger:import_row_update' page.pk row.pk %}" class="row-editor">
+          {% csrf_token %}
+          <div class="card-head" style="margin-bottom:8px">
+            <div>
+              <strong>ردیف {{ forloop.counter }}</strong>
+              <span class="badge {% if row.kind == 'payment' %}badge-accent{% else %}badge-brand{% endif %}">{{ row.get_kind_display }}</span>
+              <span class="badge {% if row.status == 'approved' %}badge-ok{% elif row.status == 'rejected' %}badge-danger{% endif %}">{{ row.get_status_display }}</span>
+              {% if row.confidence %}<span class="badge">اطمینان {{ row.confidence }}</span>{% endif %}
+            </div>
+            <small class="muted">متن دفتر: {{ row.amount_text|default:"—" }}{% if row.date_text %} · {{ row.date_text }}{% endif %}</small>
+          </div>
+          {% if row.issues %}
+            <div class="alert alert-warn" style="margin-bottom:8px;padding:8px 10px">نیازمند بررسی: {{ row.issues|join:"، " }}</div>
+          {% endif %}
+          {% if row.items %}
+            <div class="alert alert-info" style="margin-bottom:8px;padding:8px 10px">
+              <strong>اقلام خوانده‌شده:</strong>
+              <table style="width:100%;margin-top:4px"><thead><tr><th>#</th><th>کالا</th><th>تعداد</th><th>قیمت واحد</th><th>جمع</th></tr></thead>
+                <tbody>{% for item in row.items %}<tr><td>{{ forloop.counter }}</td><td>{{ item.product_name }}{% if item.model %} · {{ item.model }}{% endif %}</td><td>{{ item.quantity }}</td><td>{{ item.unit_price|toman }}</td><td>{{ item.line_total|toman }}</td></tr>{% endfor %}</tbody>
+              </table>
+            </div>
+          {% endif %}
+          {% if row.duplicate_reason %}
+            <div class="alert alert-danger" style="margin-bottom:8px;padding:8px 10px">{{ row.duplicate_reason }} اگر مطمئن هستید، تیک «تأیید با وجود تکرار» را بزنید.</div>
+          {% endif %}
+          <div class="form-grid">{% include "ledger/_form.html" %}</div>
+          <div class="row-actions">
+            <button class="btn btn-primary btn-sm" name="action" value="approve">ذخیره و تأیید</button>
+            <button class="btn btn-sm" name="action" value="reject">رد کردن</button>
+            <button class="btn btn-danger btn-sm" name="action" value="delete" formnovalidate onclick="return confirm('این ردیف از صفحه بازبینی حذف شود؟')">حذف ردیف</button>
+          </div>
+        </form>
+      {% endif %}
+    {% empty %}
+      <div class="card empty">هیچ ردیفی استخراج نشده است. اگر عکس خوانا نیست، با نور بهتر دوباره عکس بگیرید یا صفحه را دستی ثبت کنید.</div>
+    {% endfor %}
+
+    <div class="card" style="margin-top:16px">
+      <h2 class="card-title">ثبت نهایی</h2>
+      <p class="muted">فقط ردیف‌های تأییدشده وارد دفتر می‌شوند. ردیف‌های در انتظار و ردشده نادیده گرفته می‌شوند.</p>
+      <form method="post" action="{% url 'ledger:import_commit' page.pk %}">
+        {% csrf_token %}
+        <label class="checkbox" style="margin-bottom:10px">
+          <input type="checkbox" name="confirm_duplicates" value="1">
+          <span>موارد مشکوک به تکرار هم در «تأیید همه» لحاظ شوند (فقط اگر مطمئن هستید).</span>
+        </label>
+        <div class="actions">
+          <button class="btn" name="action" value="approve_all">تأیید همه ردیف‌های در انتظار</button>
+          <button class="btn btn-primary" name="action" value="commit" onclick="return confirm('ردیف‌های تأییدشده به دفتر اصلی اضافه شوند؟')">ثبت نهایی {{ counts.approved }} ردیف تأییدشده</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

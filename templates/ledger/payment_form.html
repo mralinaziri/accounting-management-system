@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block content %}
+{% if target_installment %}
+  <div class="alert alert-info">
+    این پرداخت به قسط <strong>{{ target_installment.number }}</strong> فروش «{{ target_installment.sale.product_name }}»
+    با سررسید {{ target_installment.due_date|jalali }} تخصیص می‌یابد. مانده قسط: {{ target_installment.remaining_amount|toman }} {{ currency_label }}.
+    اگر مبلغ را کمتر وارد کنید، پرداخت جزئی ثبت می‌شود.
+  </div>
+{% endif %}
+<div class="grid" style="grid-template-columns:minmax(0,1fr) 300px;align-items:start">
+  <form method="post" enctype="multipart/form-data" class="card">
+    {% csrf_token %}
+    {% if target_installment %}<input type="hidden" name="installment_id" value="{{ target_installment.pk }}">{% endif %}
+    {% include "ledger/_warnings.html" %}
+    <div class="form-grid">{% include "ledger/_form.html" %}</div>
+    <div class="actions" style="margin-top:18px">
+      <button class="btn btn-primary" type="submit">ذخیره پرداخت</button>
+      <a class="btn" href="{% url 'ledger:payment_list' %}">انصراف</a>
+    </div>
+  </form>
+  <div class="card no-print">
+    <h3>اسکن رسید پوز</h3>
+    <p class="muted">اگر عکس رسید دارید، ابتدا با هوش مصنوعی خوانده و فرم پر می‌شود؛ سپس شما تأیید می‌کنید.</p>
+    <a class="btn btn-soft" href="{% url 'ledger:receipt_scan' %}">خواندن از عکس رسید</a>
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <h3>نکته امنیتی</h3>
+    <p class="muted">رمز، CVV2 و شماره کامل کارت را وارد یا در عکس ذخیره نکنید. هوش مصنوعی نیز موظف است شماره کارت را برنگرداند.</p>
+    {% if payment.receipt %}<div class="card-sub">رسید فعلی</div><img class="receipt-preview" src="{{ payment.receipt.url }}" alt="رسید" data-zoom="{{ payment.receipt.url }}">{% endif %}
+    {% if prefill and prefill.warning %}<div class="alert alert-warn" style="margin-top:12px">{{ prefill.warning }}</div>{% endif %}
+    {% if prefill and prefill.reference %}<div class="card-sub" style="margin-top:10px">پیگیری خوانده‌شده: <span class="ltr">{{ prefill.reference }}</span></div>{% endif %}
+  </div>
+</div>
+{% endblock %}
