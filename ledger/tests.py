@@ -10,7 +10,7 @@ import io
 import sqlite3
 import tempfile
 import zipfile
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -325,6 +325,27 @@ class CommissionTests(LedgerTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "در مانده حساب نیست")
         self.assertContains(response, "از جمع کنار گذاشته شده")
+        self.assertContains(response, "64,500,000")
+
+    def test_legacy_settlement_with_future_due_date_counts_only_from_that_date(self):
+        # پورسانت برج ۸ (آبان) از آخر آذر به مانده اضافه می‌شود.
+        CommissionSettlement.objects.create(
+            amount=Decimal("64500000"),
+            title="پورسانت برج ۸",
+            counts_from=date(2026, 12, 21),
+        )
+        before = commission_totals(today=date(2026, 12, 5))
+        self.assertEqual(before["legacy_outstanding"], Decimal("0.00"))
+        self.assertEqual(before["legacy_scheduled"], Decimal("64500000.00"))
+        self.assertEqual(before["legacy_excluded"], Decimal("0.00"))
+        rows = legacy_commission_rows(today=date(2026, 12, 5))
+        self.assertTrue(rows[0]["scheduled"])
+        self.assertFalse(rows[0]["counts"])
+        after = commission_totals(today=date(2026, 12, 22))
+        self.assertEqual(after["legacy_outstanding"], Decimal("64500000.00"))
+        self.assertEqual(after["legacy_scheduled"], Decimal("0.00"))
+        response = self.client.get("/trust/")
+        self.assertEqual(response.status_code, 200)
         self.assertContains(response, "64,500,000")
 
     def _edit(self, sale, **changes):

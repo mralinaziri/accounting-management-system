@@ -12,10 +12,10 @@
 </div>
 
 <div class="grid grid-4">
-  <div class="card stat accent"><div class="stat-label">طلب پورسانت من از فروشگاه</div><div class="stat-value">{{ commission.payable|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">پرداخت‌شده: {{ commission.paid|toman }} · پورسانت برج پرداخت‌نشده: {{ legacy_outstanding|toman }}</div></div>
+  <div class="card stat accent"><div class="stat-label">طلب پورسانت من از فروشگاه</div><div class="stat-value">{{ commission.payable|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">پرداخت‌شده: {{ commission.paid|toman }} · پورسانت برج پرداخت‌نشده: {{ commission.legacy_outstanding|toman }}</div></div>
   <div class="card stat"><div class="stat-label">واریز مشتری‌ها</div><div class="stat-value">{{ summary.in_total|toman }} <small>{{ currency_label }}</small></div></div>
   <div class="card stat danger"><div class="stat-label">انتقال از حساب</div><div class="stat-value">{{ summary.out_total|toman }}</div></div>
-  <div class="card stat accent"><div class="stat-label">طلب من از این حساب</div><div class="stat-value">{{ receivable|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">پورسانت سررسیدهٔ پرداخت‌نشده: {{ due_commission|toman }} + پورسانت برج: {{ legacy_outstanding|toman }} + طلب ثبت‌شده: {{ summary.owed|toman }}</div></div>
+  <div class="card stat accent"><div class="stat-label">طلب من از این حساب</div><div class="stat-value">{{ receivable|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">پورسانت سررسیدهٔ پرداخت‌نشده: {{ commission.due_unpaid|toman }} + پورسانت برج: {{ commission.legacy_outstanding|toman }} + طلب ثبت‌شده: {{ summary.owed|toman }}{% if commission.legacy_scheduled %} · پورسانت برج از {{ commission.legacy_scheduled_date|jalali }}: {{ commission.legacy_scheduled|toman }} به بدهی اضافه می‌شود{% endif %}</div></div>
   <div class="card stat"><div class="stat-label">پول موجود در حساب مشترک</div><div class="stat-value">{{ summary.balance|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">واریز {{ summary.in_total|toman }} − انتقال {{ summary.out_total|toman }}</div></div>
   <div class="card stat danger"><div class="stat-label">طلب من از افراد</div><div class="stat-value">{{ summary.owed|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">دریافت‌شده از طلب: {{ summary.paid_total|toman }}</div></div>
   <div class="card stat warn"><div class="stat-label">تعداد افراد</div><div class="stat-value">{{ summary.people }}</div></div>
@@ -33,7 +33,7 @@
         <td class="numeric">{{ item.earned|toman }}</td>
         <td class="numeric">{{ item.paid|toman }}</td>
         <td class="numeric">{{ item.amount|toman }}</td>
-        <td>{% if not item.counts %}<span class="badge">در مانده حساب نیست</span>{% elif item.settled %}<span class="badge badge-ok">پرداخت‌شده</span>{% else %}<span class="badge badge-danger">{{ item.status_label }}</span>{% endif %}</td>
+        <td>{% if item.scheduled %}<span class="badge badge-warn">از {{ item.due_date|jalali }} به مانده اضافه می‌شود</span>{% elif not item.counts %}<span class="badge">در مانده حساب نیست</span>{% elif item.settled %}<span class="badge badge-ok">پرداخت‌شده</span>{% else %}<span class="badge badge-danger">{{ item.status_label }}</span>{% endif %}</td>
       </tr>
     {% endfor %}
     {% for item in payout_reminders %}

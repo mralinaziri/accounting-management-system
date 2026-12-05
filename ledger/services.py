@@ -1442,10 +1442,18 @@ def customer_totals(customer: Customer) -> dict:
     }
 
 
-def legacy_commission_rows() -> list[dict]:
-    """پورسانت‌های قدیمی/برج (مثل پورسانت برج ۶ تا ۸) با ماندهٔ پرداخت‌نشده."""
+def legacy_commission_rows(today: date | None = None) -> list[dict]:
+    """پورسانت‌های قدیمی/برج (مثل پورسانت برج ۶ تا ۸) با ماندهٔ پرداخت‌نشده.
+
+    ردیفی که تاریخ سررسیدش نرسیده هنوز در مانده حساب نمی‌شود؛ مثلاً پورسانت
+    برج ۸ (آبان) از آخر آذر به مانده اضافه می‌شود.
+    """
+    today = today or timezone.localdate()
     rows = []
     for item in CommissionSettlement.objects.order_by("settled_at", "pk"):
+        balance_date = item.balance_date
+        scheduled = bool(item.counts_in_balance and balance_date and balance_date > today)
+        counts = bool(item.counts_in_balance and not scheduled)
         rows.append(
             {
                 "id": item.pk,
@@ -1453,10 +1461,10 @@ def legacy_commission_rows() -> list[dict]:
                 "earned": money(item.amount),
                 "paid": money(item.amount_paid),
                 "amount": item.remaining_amount,
-                "due_date": item.settled_at.date() if item.settled_at else None,
-                "ready": True,
+                "due_date": balance_date,
                 "settled": item.is_settled,
-                "counts": item.counts_in_balance,
+                "counts": counts,
+                "scheduled": scheduled,
                 "status_label": item.status_label,
             }
         )
@@ -1543,20 +1551,25 @@ def commission_totals(today=None) -> dict:
     paid_total = CommissionPayoutLine.objects.aggregate(total=Sum("amount"))["total"] or Decimal(
         "0.00"
     )
-    # ردیف‌هایی که کاربر از مانده کنار گذاشته (مثلاً پورسانتی که ربطی به این
-    # حساب ندارد) در جمع نمی‌آیند ولی سابقه‌شان برای گزارش می‌ماند.
-    legacy = CommissionSettlement.objects.filter(counts_in_balance=True).aggregate(
-        total=Sum("amount"), paid=Sum("amount_paid")
-    )
-    legacy_total = Decimal(str(legacy["total"] or 0))
-    legacy_received = Decimal(str(legacy["paid"] or 0))
+    # پورسانت‌های قدیمی/برج: آن‌هایی که کاربر کنار گذاشته فقط در گزارش می‌آیند،
+    # آن‌هایی که سررسیدشان نرسیده در `legacy_scheduled` می‌آیند تا روز موعود،
+    # و بقیه در ماندهٔ طلب حساب می‌شوند.
+    legacy_total = legacy_received = legacy_scheduled = legacy_excluded = Decimal("0.00")
+    scheduled_dates = []
+    for item in CommissionSettlement.objects.all():
+        unpaid = item.amount - item.amount_paid
+        if not item.counts_in_balance:
+            legacy_excluded += unpaid
+        elif item.counts_from and item.counts_from > today:
+            legacy_scheduled += unpaid
+            scheduled_dates.append(item.counts_from)
+        else:
+            legacy_total += item.amount
+            legacy_received += item.amount_paid
     legacy_outstanding = money(legacy_total - legacy_received)
-    excluded = CommissionSettlement.objects.filter(counts_in_balance=False).aggregate(
-        total=Sum("amount"), paid=Sum("amount_paid")
-    )
-    legacy_excluded = money(
-        Decimal(str(excluded["total"] or 0)) - Decimal(str(excluded["paid"] or 0))
-    )
+    legacy_scheduled = money(legacy_scheduled)
+    legacy_excluded = money(legacy_excluded)
+    legacy_scheduled_date = min(scheduled_dates, default=None)
     return {
         "earned": money(earned + returned),
         "reversed": money(returned),
@@ -1569,6 +1582,8 @@ def commission_totals(today=None) -> dict:
         "legacy_received": money(legacy_received),
         "legacy_total": money(legacy_total),
         "legacy_outstanding": legacy_outstanding,
+        "legacy_scheduled": legacy_scheduled,
+        "legacy_scheduled_date": legacy_scheduled_date,
         "legacy_excluded": legacy_excluded,
         "payable": money(earned - Decimal(str(paid_total))),
         # سازگاری با صفحات قبلی که «settled» را نشان می‌دهند.

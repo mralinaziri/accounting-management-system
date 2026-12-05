@@ -341,8 +341,6 @@ def dashboard(request):
         "trust_account": trust_account_obj,
         "trust_summary": trust,
         "account_owed_total": account_due,
-        "account_due_commission": totals["due_unpaid"],
-        "account_legacy_outstanding": totals["legacy_outstanding"],
         "today_label": format_jalali(today, "long"),
         "month_label": format_jalali(month_start, "long"),
         "today_sales_total": _sum(today_sales, "total_amount"),
@@ -1456,9 +1454,6 @@ def trust_account(request):
         rows.append(movement)
     commission = commission_totals()
     summary = trust_movement_summary(account)
-    due_commission = money(commission["due_unpaid"])
-    legacy_rows = legacy_commission_rows()
-    legacy_outstanding = commission["legacy_outstanding"]
     # «مانده حساب» یعنی چیزی که همکار به من بدهکار است: پورسانت سررسیدشدهٔ
     # پرداخت‌نشده + پورسانت‌های قدیمی/برج پرداخت‌نشده + طلب‌هایی که ثبت کرده‌ام.
     return render(
@@ -1469,10 +1464,12 @@ def trust_account(request):
             "form": form,
             "summary": summary,
             "commission": commission,
-            "due_commission": due_commission,
-            "legacy_rows": legacy_rows,
-            "legacy_outstanding": legacy_outstanding,
-            "receivable": money(due_commission + legacy_outstanding + summary["owed"]),
+            "legacy_rows": legacy_commission_rows(),
+            "receivable": money(
+                commission["due_unpaid"]
+                + commission["legacy_outstanding"]
+                + summary["owed"]
+            ),
             "payout_reminders": commission_payout_reminders(months_back=36),
             "movements": list(reversed(rows[-200:])),
         },

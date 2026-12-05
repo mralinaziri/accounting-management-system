@@ -49,7 +49,8 @@
     <div class="stat-label">کل {{ trust_account_name|default:"حساب امانی" }}</div>
     <div class="stat-value">{{ account_owed_total|toman }} <small>{{ currency_label }}</small></div>
     <div class="stat-note">
-      پورسانت سررسیده و پرداخت‌نشده: {{ account_due_commission|toman }} · پورسانت برج پرداخت‌نشده: {{ account_legacy_outstanding|toman }} · طلب من از این حساب: {{ trust_summary.owed|toman }}
+      پورسانت سررسیده و پرداخت‌نشده: {{ commission.due_unpaid|toman }} · پورسانت برج پرداخت‌نشده: {{ commission.legacy_outstanding|toman }} · طلب من از این حساب: {{ trust_summary.owed|toman }}
+      {% if commission.legacy_scheduled %}<br><span class="badge badge-warn">سررسیدنشده</span> پورسانت برج: {{ commission.legacy_scheduled|toman }} — از {{ commission.legacy_scheduled_date|jalali }} به بدهی اضافه می‌شود{% endif %}
       <br><a href="{% url 'ledger:trust_account' %}">مشاهدهٔ حساب کتاب</a>
     </div>
   </div>

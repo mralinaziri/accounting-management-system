@@ -752,6 +752,12 @@ class CommissionSettlement(TimeStamped):
         verbose_name="در ماندهٔ طلب حساب شود",
         help_text="اگر خاموش شود، این پورسانت در جمع بدهی نمی‌آید ولی سابقه‌اش می‌ماند.",
     )
+    counts_from = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="از تاریخ سررسید حساب شود",
+        help_text="خالی یعنی از تاریخ تسویه. تا این تاریخ، پورسانت در جمع بدهی نمی‌آید.",
+    )
     settled_at = models.DateTimeField(default=timezone.now)
     note = models.TextField(blank=True)
     reference = models.CharField(max_length=100, blank=True)
@@ -773,6 +779,11 @@ class CommissionSettlement(TimeStamped):
     @property
     def is_settled(self) -> bool:
         return self.remaining_amount <= 0
+
+    @property
+    def balance_date(self):
+        """تاریخی که این پورسانت به ماندهٔ طلب اضافه می‌شود."""
+        return self.counts_from or (self.settled_at.date() if self.settled_at else None)
 
     @property
     def status_label(self) -> str:
