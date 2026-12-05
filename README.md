@@ -184,8 +184,9 @@ python manage.py seed_demo --purge
 - A fresh database contains **no** customers, invoices, users or credentials; only
   neutral defaults (one settings row, one trust account, one "my" seller, one
   partner seller).
-- Migrations `0001`–`0025` are versioned; `0024` converts the legacy installment
-  owner value and `0025` aligns the commission-mode default. A pending migration is
+- Migrations `0001`–`0027` are versioned; `0024` converts the legacy installment
+  owner value, `0025` aligns the commission-mode default and `0027` dates a tower
+  commission's balance entry. A pending migration is
   preceded by an automatic backup in the desktop build.
 - Demo data is always labelled, so it can be purged without touching real rows.
 
@@ -255,7 +256,7 @@ is hardcoded.
 │   ├── backup.py              ZIP backup / restore
 │   ├── selfheal.py            guarded self-repair
 │   ├── jalali.py              Jalali calendar helpers
-│   ├── migrations/            0001–0025
+│   ├── migrations/            0001–0027
 │   └── templates/             page templates
 ├── templates/                 base layout
 ├── static/                    CSS, JS, local fonts
@@ -287,7 +288,7 @@ python manage.py makemigrations --check --dry-run
 python manage.py test ledger
 ```
 
-The suite has 238 tests covering money rounding, the commission matrix, operating
+The suite has 239 tests covering money rounding, the commission matrix, operating
 modes, installments, cheques, the trust account, imports, backup/restore, reports,
 messaging and AI error handling.
 

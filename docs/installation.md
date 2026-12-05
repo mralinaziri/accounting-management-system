@@ -102,7 +102,7 @@ python manage.py check
 python manage.py test ledger
 ```
 
-The suite contains 238 tests covering money, commission, installments, cheques,
+The suite contains 239 tests covering money, commission, installments, cheques,
 trust movements, imports, backup/restore, reports and AI error handling.
 
 ## Troubleshooting
