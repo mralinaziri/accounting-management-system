@@ -319,6 +319,13 @@ class CommissionTests(LedgerTestCase):
         self.assertEqual(totals["legacy_excluded"], Decimal("64500000.00"))
         rows = legacy_commission_rows()
         self.assertEqual(rows[0]["counts"], False)
+        # صفحهٔ حساب امانی باید هر دو سمت ماجرا را نشان دهد: هم برچسب ردیف
+        # کنارگذاشته‌شده و هم مبلغی که از جمع بیرون مانده.
+        response = self.client.get("/trust/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "در مانده حساب نیست")
+        self.assertContains(response, "از جمع کنار گذاشته شده")
+        self.assertContains(response, "64,500,000")
 
     def _edit(self, sale, **changes):
         data = {

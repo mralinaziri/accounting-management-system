@@ -33,7 +33,7 @@
         <td class="numeric">{{ item.earned|toman }}</td>
         <td class="numeric">{{ item.paid|toman }}</td>
         <td class="numeric">{{ item.amount|toman }}</td>
-        <td>{% if item.settled %}<span class="badge badge-ok">پرداخت‌شده</span>{% else %}<span class="badge badge-danger">{{ item.status_label }}</span>{% endif %}</td>
+        <td>{% if not item.counts %}<span class="badge">در مانده حساب نیست</span>{% elif item.settled %}<span class="badge badge-ok">پرداخت‌شده</span>{% else %}<span class="badge badge-danger">{{ item.status_label }}</span>{% endif %}</td>
       </tr>
     {% endfor %}
     {% for item in payout_reminders %}
@@ -50,6 +50,11 @@
     {% endfor %}
     </tbody>
   </table></div>
+  {% if commission.legacy_excluded %}
+  <div class="alert alert-warn" style="margin-top:12px">
+    <strong>{{ commission.legacy_excluded|toman }} {{ currency_label }}</strong> از جمع کنار گذاشته شده و در بدهی حساب نمی‌آید: {% for item in legacy_rows %}{% if not item.counts %}{{ item.label }}{% if not forloop.last %}، {% endif %}{% endif %}{% endfor %}. برای تغییر، تیک «در ماندهٔ طلب حساب شود» را در پنل مدیر همین ردیف بزنید؛ سابقه حفظ می‌شود.
+  </div>
+  {% endif %}
 </div>
 
 {% if summary.review_total %}
