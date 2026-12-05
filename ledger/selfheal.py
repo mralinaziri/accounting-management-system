@@ -78,11 +78,16 @@ def available_actions() -> list[dict]:
 
 
 def _masked_database_path(value) -> str:
-    """مسیر کامل دیتابیس ماسک می‌شود؛ فقط نام فایل برای عیب‌یابی می‌ماند."""
+    """مسیر کامل دیتابیس ماسک می‌شود؛ فقط نام فایل برای عیب‌یابی می‌ماند.
+
+    جداکننده‌های ویندوز (`\\`) و یونیکس (`/`) هر دو پشتیبانی می‌شوند تا فقط نام
+    فایل بماند، حتی اگر مسیر روی سیستم‌عامل دیگری خوانده شود.
+    """
     text = str(value or "").strip()
     if not text:
         return ""
-    return f"<پوشه‌داده>/{Path(text).name}"
+    name = text.replace("\\", "/").rsplit("/", 1)[-1]
+    return f"<پوشه‌داده>/{name}"
 
 
 def masked_snapshot(snapshot: dict) -> dict:

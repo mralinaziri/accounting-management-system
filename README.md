@@ -281,7 +281,7 @@ python manage.py makemigrations --check --dry-run
 python manage.py test ledger
 ```
 
-The suite has 237 tests covering money rounding, the commission matrix, operating
+The suite has 238 tests covering money rounding, the commission matrix, operating
 modes, installments, cheques, the trust account, imports, backup/restore, reports,
 messaging and AI error handling.
 
