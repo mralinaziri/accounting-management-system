@@ -67,6 +67,7 @@ from .services import (
     day_close_lines,
     deposit_cheque,
     installment_status,
+    legacy_commission_rows,
     merge_customers,
     move_to_trash,
     my_installment_totals,
@@ -305,6 +306,19 @@ class CommissionTests(LedgerTestCase):
         self.assertEqual(totals["legacy_outstanding"], Decimal("5000000.00"))
         self.assertEqual(totals["unpaid"], Decimal("300000.00"))
         self.assertEqual(totals["paid"], Decimal("0.00"))
+
+    def test_legacy_settlement_can_be_left_out_of_the_balance(self):
+        CommissionSettlement.objects.create(
+            amount=Decimal("64500000"), title="پورسانت برج ۸"
+        )
+        CommissionSettlement.objects.filter(title="پورسانت برج ۸").update(
+            counts_in_balance=False
+        )
+        totals = commission_totals()
+        self.assertEqual(totals["legacy_outstanding"], Decimal("0.00"))
+        self.assertEqual(totals["legacy_excluded"], Decimal("64500000.00"))
+        rows = legacy_commission_rows()
+        self.assertEqual(rows[0]["counts"], False)
 
     def _edit(self, sale, **changes):
         data = {

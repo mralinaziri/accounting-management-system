@@ -1,116 +1,77 @@
-# Architecture
+# معماری حساب‌درای (نسخهٔ دوحالته)
 
-## Overview
-
-Hesabdar (حساب‌درای) is a single-user, offline-first accounting application for an
-appliance store. It is a Django 5.1 project that runs as a local website
-(`manage.py runserver`) or as a desktop window (pywebview / WebView2). All business
-logic lives in the `ledger` app; there is no separate API server, no cloud
-dependency and no bundler step.
+## نمای کلی
 
 ```
-Django 5.1 (single user, local SQLite)
-├── ledger/            domain: sales, payments, commission, installments, cheques,
-│   │                  trust account, imports, AI helpers, reporting
-│   ├── models.py      data model + immutable per-record rules
-│   ├── services.py    the only place that calculates money (Decimal) and writes
-│   ├── forms.py       input validation, no financial calculation
-│   ├── views.py       request/response coordination, no money formulas
-│   ├── ai.py          optional OpenAI-compatible client (text / vision / audio)
-│   ├── import_service.py  photo import pipeline (extract → review → commit)
-│   ├── backup.py      ZIP backup / restore with a safety copy
-│   ├── selfheal.py    guarded self-repair of inconsistent records
-│   ├── jalali.py      Jalali calendar helpers (jdatetime)
-│   └── templates/     presentation only; no authoritative math
-├── config/            settings, URLs, WSGI
-├── templates/         base layout and shared markup
-├── static/            CSS, JS, local fonts
-├── desktop.py         desktop shell (loopback server + native window)
-├── installer/         setup / uninstall scripts for the Windows build
-└── data/              runtime data, ignored by git (database, media, backups)
+Django 5.1 (تک‌کاربره، آفلاین)
+├── ledger/            منطق دامنه: فروش، پرداخت، پورسانت، امانت، اقساط، اسناد
+│   ├── models.py      مدل‌ها و قواعد غیرقابل‌تغییر هر رکورد
+│   ├── services.py    تنها محل محاسبهٔ پول (Decimal) و ثبت تراکنشی
+│   ├── forms.py       اعتبارسنجی ورودی، بدون محاسبهٔ مالی
+│   ├── views.py       هماهنگی درخواست/پاسخ، بدون فرمول مالی
+│   └── templates/     نمایش؛ هیچ محاسبهٔ قابل اتکایی در قالب نیست
+├── config/            تنظیمات Django، مسیر داده‌های محلی
+└── desktop.py         پوستهٔ WebView2 برای اجرای دسکتاپ
 ```
 
-## Layer responsibilities
+## لایه‌بندی
 
-| Layer | Responsibility | Forbidden |
+| لایه | مسئولیت | ممنوع |
 | --- | --- | --- |
-| `views.py` | parse input, render, messages | computing amounts, writing financial records directly |
-| `services.py` | calculation, atomic transactions, audit log | HTML / templates |
-| `models.py` | data structure, simple computed properties | calling other services |
-| `forms.py` | validate the shape of input | deciding financial outcomes |
+| `views.py` | دریافت ورودی، نمایش، پیام | محاسبهٔ مبلغ، تغییر مستقیم رکورد مالی |
+| `services.py` | محاسبه، تراکنش اتمیک، Audit Log | کد HTML/قالب |
+| `models.py` | ساختار داده و propertyهای محاسباتی ساده | فراخوانی سرویس‌های دیگر |
+| `forms.py` | اعتبارسنجی شکل ورودی | تصمیم مالی |
 
-Every operation that touches several records (`create_sale`, `create_payment`,
-`deposit_cheque`, `record_commission_payout`, `change_sale_status`,
-`record_trust_movement`) runs inside `transaction.atomic()` and writes an entry to
-`AuditLog` before/after the change.
+هر عملیات مالی که چند رکورد را تغییر می‌دهد (`create_sale`, `create_payment`,
+`deposit_cheque`, `record_commission_payout`, `change_sale_status`) در
+`transaction.atomic()` اجرا می‌شود و پیش/پس از تغییر در `AuditLog` ثبت می‌گردد.
 
-## Non-negotiable rules
+## قواعد ثابت معماری
 
-1. **Money is `Decimal` only.** There is no `float` on a financial path; rounding is
-   `ROUND_HALF_UP` with two decimal places.
-2. **A posted document never changes silently.** Rate, base and commission amount are
-   stored *on the sale itself* (`commission_rate`, `commission_base_amount`,
-   `commission_amount`, `commission_reason`, `operating_mode`). Changing settings
-   later does not rewrite history.
-3. **Every amount has an owner.** Money belongs to a sale/customer payment or to a
-   movement on the trust (`MoneyAccount`) ledger; no orphan amounts are stored.
-4. **Jalali dates drive decisions.** Weekday-sensitive rules and monthly due dates
-   use `jdatetime` (`ledger/jalali.py`).
-5. **Period locks hold.** `PeriodLock` stops a settled month from changing quietly
+1. **پول فقط با `Decimal`**: هیچ `float` در مسیر مالی نیست؛ گرد کردن با `ROUND_HALF_UP` و دو رقم اعشار.
+2. **سند قطعی تغییر نمی‌کند**: نرخ، مبنا و مبلغ پورسانت *روی همان فروش* ذخیره می‌شوند
+   (`commission_rate`, `commission_base_amount`, `commission_amount`, `commission_reason`,
+   `operating_mode`). تغییر تنظیمات آینده این مقادیر را عوض نمی‌کند.
+3. **مالک پول مشخص است**: هر مبلغ یا به فروش/پرداخت مشتری وصل است یا به حرکت حساب امانی؛
+   مبلغ بی‌مالک ثبت نمی‌شود.
+4. **تاریخ شمسی منبع تصمیم**: روز هفته برای قاعدهٔ پورسانت با `jdatetime` و تقویم شمسی
+   محاسبه می‌شود (`ledger/jalali.py`).
+5. **قفل دوره**: `PeriodLock` اجازه نمی‌دهد ماه تسویه‌شده بی‌صدا تغییر کند
    (`ensure_period_open`).
-6. **Backup before structural change.** Switching operating mode creates a full
-   backup first, and pending migrations are preceded by an automatic backup.
+6. **پشتیبان پیش از تغییر ساختاری**: تغییر حالت کاری قبل از ذخیره یک پشتیبان کامل می‌سازد.
 
-## Flow of a sale
+## جریان یک فروش
 
 ```
-SaleForm → services.create_sale(...)
-  ├── validate the payment plan (cash / cheque / installments)
-  ├── create or find the customer and the product
+SaleForm → sale.service_data() → create_sale()
+  ├── اعتبارسنجی طرح پرداخت (نقدی/چک/اقساط)
+  ├── ساخت/یافتن مشتری و کالا
   ├── Sale.create(... operating_mode, commission_rate, commission_reason)
-  ├── SaleItem rows (multi-item invoices)
-  ├── Payment for cash / down payment + allocate_payment
-  ├── Cheque and Installment rows for the rest
-  ├── recalculate_commission(sale)      ← Decimal only
+  ├── SaleItem ها
+  ├── Payment برای پیش‌پرداخت/نقدی + allocate_payment
+  ├── Cheque و Installment برای چک/اقساط
+  ├── recalculate_commission(sale)   ← فقط Decimal
   └── audit("sale", ..., before, after)
 ```
 
-## Three separate commission concepts
+## جدا کردن سه مفهوم
 
-| Concept | Stored in | Example |
+| مفهوم | محل | مثال |
 | --- | --- | --- |
-| Commission calculation | `Sale.commission_amount` | 80,000,000 × 3% = 2,400,000 |
-| When it becomes due | `Sale.commission_due_date` | sold in Azar → due at end of Dey |
-| Actual payout | `CommissionPayoutLine` | allocating a receipt to a specific sale |
+| محاسبهٔ پورسانت | `Sale.commission_amount` | ۸۰٬۰۰۰٬۰۰۰ × ۳٪ = ۲٬۴۰۰٬۰۰۰ |
+| زمان استحقاق | `Sale.commission_due_date` | فروش آذر → پایان دی |
+| زمان پرداخت واقعی | `CommissionPayoutLine` | تخصیص دریافت به همان فروش |
 
-## Optional integrations
+## مسیر داده
 
-The AI features are disabled until configured. Settings (Base URL, API key, model,
-vision model, transcription model, extra prompt) are stored in `AiProfile` and are
-sent as an OpenAI-compatible `Authorization: Bearer` header. No key is compiled
-into the source, written to logs, or returned in full to the browser.
+- دیتابیس واقعی: `<DATA_DIR>\hesabdar.sqlite3`
+- عکس‌ها: `<DATA_DIR>\media\`
+- پشتیبان: `<DATA_DIR>\backups\`
+- لاگ: `<DATA_DIR>\hesabdar.log`
 
-Messaging (Rubika, Telegram, Bale) uses per-store bot tokens stored in
-`AppSettings`; tokens are displayed masked and are excluded from backups by
-request.
+## توسعهٔ بعدی
 
-## Data paths
-
-| Data | Default path |
-| --- | --- |
-| Database | `<DATA_DIR>/hesabdar.sqlite3` |
-| Images | `<DATA_DIR>/media/` |
-| Backups | `<DATA_DIR>/backups/` |
-| Session secret | `<DATA_DIR>/secret_key.txt` |
-| Log | `<DATA_DIR>/hesabdar.log` |
-| Static (collected) | `<DATA_DIR>/staticfiles/` |
-
-For a normal clone `DATA_DIR` is the project's `data/` folder; the desktop build
-points it at `%LOCALAPPDATA%\Hesabdar` so an update never deletes user data.
-
-## Extending
-
-- New payment method: add it to `Payment.Method` and write a migration.
-- New commission rule: add the value in `services.py` and a matrix test in
-  `ledger/test_dual_mode.py`.
-- New import source: extend `import_service.py`, not `views.py`.
+- افزودن حالت‌های پرداخت جدید: فقط `Payment.Method` و مهاجرت.
+- افزودن قاعدهٔ پورسانت جدید: `commission_rate` + `commission_rule_label` در `services.py`
+  و یک تست ماتریسی در `ledger/test_dual_mode.py`.
