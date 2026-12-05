@@ -67,7 +67,8 @@ database contains no personal data; only neutral defaults are created on first r
 - `0010` migrate single-item sales into `SaleItem` rows.
 - `0013`/`0015` bot tokens.
 - `0016` normalize the trust-account name.
-- `0017` normalize seller names to neutral defaults.
+- Seller names are normalized at startup by `ledger/bootstrap.py` (no name-based
+  migration, so updating an existing database keeps a consistent history).
 - `0019`/`0023` commission payout and outstanding settlements.
 - `0020`/`0024` installment owner (`self` / `partner`) with a data conversion of
   the legacy stored value.

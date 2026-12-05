@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ledger', '0017_seller_names'),
+        ('ledger', '0016_rename_trust_account'),
     ]
 
     operations = [

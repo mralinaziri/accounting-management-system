@@ -23,7 +23,9 @@ simple `MAJOR.MINOR.PATCH` version.
   the Settings screen.
 - The installment owner is now `self` / `partner` instead of a personal name;
   migration `0024` converts the legacy stored value.
-- Migrations `0016`, `0017` and `0020` contain neutral names only.
+- Migrations `0016` and `0020` contain neutral names only; seller names are
+  normalized at startup by `ledger/bootstrap.py`, so no name-based migration is
+  needed and existing databases keep a consistent migration history.
 - The session key is generated per installation (`data/secret_key.txt` or
   `HESABDAR_SECRET_KEY`) instead of a fixed fallback in `config/settings.py`.
 - `DEBUG` now defaults to off; development must opt in with `HESABDAR_DEBUG=1`.
