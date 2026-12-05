@@ -1,0 +1,60 @@
+# Git attributes — line endings, binaries and diff behaviour.
+#
+# Deliberate choice: no renormalisation commit. The index is already LF for
+# every text file, so declaring the rules here fixes future adds without
+# rewriting the whole tree in one noisy diff.
+
+* text=auto
+
+# --- Text: LF in the repository -------------------------------------------
+*.py      text eol=lf
+*.md      text eol=lf
+*.toml    text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.json    text eol=lf
+*.html    text eol=lf
+*.css     text eol=lf
+*.js      text eol=lf
+*.txt     text eol=lf
+*.spec    text eol=lf
+*.sh      text eol=lf
+# Extensionless scripts, including the Git hooks themselves. Without this a
+# CRLF hook fails with "bad interpreter" under Git Bash.
+.githooks/**    text eol=lf
+scripts/**/*.py text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+.gitleaks.toml  text eol=lf
+.env.example    text eol=lf
+
+# --- Windows scripts keep CRLF --------------------------------------------
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# --- Binary: never diff, never merge --------------------------------------
+*.png        binary
+*.jpg        binary
+*.jpeg       binary
+*.gif        binary
+*.webp       binary
+*.ico        binary
+*.ttf        binary
+*.woff       binary
+*.woff2      binary
+*.zip        binary
+*.exe        binary
+*.dll        binary
+*.pyd        binary
+*.sqlite3    binary
+*.sqlite3-*  binary
+*.db         binary
+*.enc        binary
+
+# --- Docs and metadata: keep out of language statistics -------------------
+docs/**       linguist-documentation
+AGENTS.md     linguist-documentation
+SECURITY.md   linguist-documentation
+CHANGELOG.md  linguist-documentation
+LICENSE       linguist-documentation

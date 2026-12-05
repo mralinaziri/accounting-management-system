@@ -1,0 +1,39 @@
+#!/bin/sh
+# Install once per clone:
+#   git config core.hooksPath .githooks
+#   chmod +x .githooks/pre-commit
+#
+# Fails closed: a path hit or a scanner error blocks the commit.
+
+set -eu
+
+echo "pre-commit: security check"
+
+# 1) Paths that must never be staged, whatever their content.
+blocked_paths=$(git diff --cached --name-only --diff-filter=ACM | grep -Ei \
+  '(^|/)\.env($|\.)|(^|/)(backups?|data|media|logs?|private)/|(^|/)secret_key\.txt$|\.(key|pem|pfx|p12|ppk|kdbx|enc|db|sqlite3?|sqlite3-.*)$|(^|/)id_(rsa|ed25519)$|(^|/)\.(netrc|pgpass)$' \
+  | grep -v '^\.env\.example$' || true)
+
+if [ -n "$blocked_paths" ]; then
+  echo "pre-commit: BLOCKED - sensitive path staged:" >&2
+  echo "$blocked_paths" >&2
+  echo "Unstage it: git restore --staged <file>" >&2
+  exit 1
+fi
+
+# 2) Content scan of exactly what will be committed (the index).
+if git grep --cached -nIE '(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|[0-9]{8,10}:[A-Za-z0-9_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY)' -- . ; then
+  echo "pre-commit: BLOCKED - a value that looks like a secret is staged." >&2
+  echo "Remove it, rotate the key, and stage the fix." >&2
+  exit 1
+fi
+
+# 3) Prefer Gitleaks when the owner has it installed.
+if command -v gitleaks >/dev/null 2>&1; then
+  if ! gitleaks protect --staged --no-banner --redact --config .gitleaks.toml; then
+    echo "pre-commit: BLOCKED - gitleaks found a secret." >&2
+    exit 1
+  fi
+fi
+
+echo "pre-commit: ok"

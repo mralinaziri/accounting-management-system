@@ -15,6 +15,13 @@ simple `MAJOR.MINOR.PATCH` version.
   `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`.
 - Persian guide kept as `README.fa.md`; the Persian technical notes moved to
   `docs/fa/`.
+- `LICENSE` (MIT) and the license section in `README.md`.
+- `AGENTS.md`: the money, privacy and testing rules plus the commands a coding
+  agent needs before touching the project.
+- Repository hygiene files: `.gitattributes` (line endings and binary handling
+  without a renormalisation commit), `.gitleaks.toml` (scoped allowlist for the
+  fake test placeholders) and `.githooks/pre-commit` (blocks sensitive paths and
+  secret-like values, runs `gitleaks` when installed).
 
 ### Changed
 

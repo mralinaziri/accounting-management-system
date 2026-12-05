@@ -1,0 +1,30 @@
+# Gitleaks configuration — used by the pre-commit hook when gitleaks is
+# installed, and by hand:
+#
+#   gitleaks protect --staged --redact --config .gitleaks.toml
+#   gitleaks detect --source . --redact --config .gitleaks.toml
+#
+# The default rule set is kept: it covers OpenAI-style keys, cloud keys,
+# private keys, provider tokens and generic high-entropy assignments.
+# Only false positives that are provably fake are allowlisted below, scoped as
+# narrowly as possible -- never a whole directory.
+
+title = "Hesabdar"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholder values used by the test suite and documented in examples."
+
+# The tests use short sk-test placeholders so a real key can never hide behind
+# them; .env.example contains names only.
+regexes = [
+  '''sk-test(?:-secret)?''',
+  '''sk-(?:fake|dummy)[A-Za-z0-9_-]*''',
+]
+
+paths = [
+  '''^\.env\.example$''',
+  '''^\.gitleaks\.toml$''',
+]

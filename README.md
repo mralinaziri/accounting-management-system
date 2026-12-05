@@ -1,5 +1,10 @@
 # Hesabdar — Accounting Management System for Appliance Stores
 
+[![CI](https://github.com/mralinaziri/accounting-management-system/actions/workflows/ci.yml/badge.svg)](https://github.com/mralinaziri/accounting-management-system/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3da639.svg)](LICENSE)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab.svg)](https://www.python.org/)
+[![Django 5.1](https://img.shields.io/badge/django-5.1-0c4b33.svg)](https://www.djangoproject.com/)
+
 An offline-first, single-user accounting application for an appliance store:
 sales invoices, commissions, installments, cheques, customer payments, a shared
 trust account and reports — with a Persian right-to-left interface, Jalali dates,
@@ -270,6 +275,7 @@ is hardcoded.
 | [docs/installation.md](docs/installation.md) | install, run, desktop build, troubleshooting |
 | [docs/configuration.md](docs/configuration.md) | environment variables and every setting |
 | [docs/development-roadmap.md](docs/development-roadmap.md) | current state and next steps |
+| [AGENTS.md](AGENTS.md) | rules and commands for coding agents |
 | [README.fa.md](README.fa.md) | Persian guide |
 | [docs/fa/](docs/fa/) | Persian technical notes |
 
@@ -324,6 +330,6 @@ there instead of being claimed here.
 
 ## License
 
-No license has been chosen yet, so the source is currently **all rights reserved**.
-A `LICENSE` file will be added once the owner selects a license (for example MIT or
-Apache-2.0); until then, do not redistribute the code.
+Released under the [MIT License](LICENSE) — Copyright (c) 2026 Ali Naziri. You may
+use, modify and redistribute the code, including commercially, provided the
+copyright notice and permission notice are kept.
