@@ -36,7 +36,8 @@ body {
   font-size: 12px;
 }
 
-.toolbar button {
+.toolbar button,
+.toolbar-link {
   border: 1px solid #fff;
   border-radius: 6px;
   padding: 4px 14px;
@@ -44,6 +45,194 @@ body {
   color: #111;
   cursor: pointer;
   font-family: inherit;
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.flash {
+  padding: 6px 8px;
+  font-family: Tahoma, Arial, sans-serif;
+  font-size: 12px;
+}
+
+.flash div {
+  max-width: 210mm;
+  margin: 4px auto;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #9ca3af;
+  background: #f3f4f6;
+}
+
+.flash .flash-error {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.flash .flash-success {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.rubika-bar {
+  max-width: 210mm;
+  margin: 0 auto 6px;
+  padding: 8px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-family: Tahoma, Arial, sans-serif;
+  font-size: 12px;
+}
+
+.rubika-bar form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.rubika-bar input {
+  min-width: 220px;
+  padding: 5px 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  direction: ltr;
+}
+
+.rubika-bar button {
+  border: 1px solid #1f2937;
+  border-radius: 6px;
+  padding: 5px 12px;
+  background: #1f2937;
+  color: #fff;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.rubika-hint {
+  color: #475569;
+  font-size: 11px;
+}
+
+.rubika-bar .rubika-discover {
+  margin-top: 6px;
+}
+
+.rubika-chats {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.rubika-chats ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.rubika-chats li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.rubika-chats li form {
+  display: block;
+}
+
+.rubika-chat-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.rubika-chat-name {
+  font-weight: 700;
+}
+
+.rubika-chat-id {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #475569;
+}
+
+.rubika-chat-text {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.personal-bar {
+  max-width: 210mm;
+  margin: 0 auto 6px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-family: Tahoma, Arial, sans-serif;
+  font-size: 12px;
+}
+
+.personal-head {
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.personal-steps {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.personal-steps li::marker {
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.personal-link {
+  color: #1d4ed8;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.personal-link:hover {
+  text-decoration: underline;
+}
+
+.copy-box {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin-bottom: 4px;
+  padding: 5px 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  font-family: Tahoma, Arial, sans-serif;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.copy-btn {
+  border: 1px solid #1f2937;
+  border-radius: 6px;
+  padding: 5px 12px;
+  background: #1f2937;
+  color: #fff;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
 }
 
 .sheet {
@@ -347,13 +536,26 @@ table.items .discount {
   border-color: #d1d5db;
 }
 
+/* پیش‌فاکتور: یک نسخهٔ تک‌برگی، بدون دو کپی فاکتور */
+.sheet.proforma {
+  min-height: auto;
+}
+
+.sheet.proforma .copy.filled {
+  border-bottom: none;
+}
+
 @media print {
   html,
   body {
     background: #fff;
   }
 
-  .toolbar {
+  .toolbar,
+  .rubika-bar,
+  .rubika-chats,
+  .personal-bar,
+  .flash {
     display: none !important;
   }
 
@@ -366,4 +568,286 @@ table.items .discount {
     break-inside: avoid;
     page-break-inside: avoid;
   }
+}
+
+/* ============================================================
+   طراحی گرافیکی فاکتور (نسخه ۲) — هدر برنددار، جدول سرمه‌ای،
+   جمع‌بندی برجسته. همهٔ رنگ‌ها در چاپ هم حفظ می‌شوند.
+   ============================================================ */
+:root {
+  --ink: #0f2a44;
+  --brand: #123a63;
+  --brand-soft: #1d5c8c;
+  --accent: #d97706;
+  --tint: #eef4fa;
+  --line: #c3d2e0;
+}
+
+html,
+body {
+  color: var(--ink);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.copy {
+  padding: 3.2mm 5mm 2.6mm;
+}
+
+.copy::before {
+  border: 1.2px solid var(--line);
+  border-radius: 2.5mm;
+}
+
+.copy.filled::before {
+  border-color: #a9c1d6;
+}
+
+/* ---------- هدر برند ---------- */
+.invoice-head {
+  gap: 3mm;
+  border-bottom: 0;
+  padding-bottom: 0;
+  align-items: stretch;
+}
+
+.brand {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 2.6mm;
+  padding: 2mm 2.6mm;
+  border-radius: 2.5mm;
+  background: linear-gradient(135deg, var(--brand) 0%, var(--brand-soft) 100%);
+  color: #fff;
+}
+
+.brand-mark {
+  flex: 0 0 11mm;
+  width: 11mm;
+  height: 11mm;
+  display: block;
+}
+
+.brand-mark svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.brand-text {
+  min-width: 0;
+}
+
+.shop-name {
+  font-size: 12.5pt;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #fff;
+}
+
+.shop-sub {
+  margin-top: 0.4mm;
+  font-size: 6.6pt;
+  color: #d7e6f4;
+}
+
+.shop-contact {
+  margin-top: 0.5mm;
+  font-size: 6.3pt;
+  color: #d7e6f4;
+}
+
+.invoice-title {
+  min-width: 55mm;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.8mm;
+  padding: 2mm 2.6mm;
+  border: 1px solid var(--line);
+  border-radius: 2.5mm;
+  background: var(--tint);
+  text-align: right;
+  line-height: 1.35;
+}
+
+.doc-badge {
+  display: inline-block;
+  padding: 0.7mm 3mm;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9pt;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
+
+.doc-sub {
+  font-size: 6.4pt;
+  color: #5b738a;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8mm 1.2mm;
+  margin-top: 0.4mm;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 1mm;
+  padding: 0.5mm 1.6mm;
+  border: 1px solid var(--line);
+  border-radius: 1.5mm;
+  background: #fff;
+  font-size: 6.5pt;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.chip b {
+  font-weight: 600;
+  color: #6b8298;
+  font-size: 6pt;
+}
+
+/* ---------- خریدار ---------- */
+.meta-line {
+  margin: 1.4mm 0 1.1mm;
+}
+
+.copy-label {
+  padding: 0.4mm 2mm;
+  border-radius: 999px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  color: var(--brand);
+  font-weight: 700;
+}
+
+.buyer-box {
+  border: 1px solid var(--line);
+  border-radius: 2mm;
+  background: #fbfdff;
+  padding: 1.2mm 2mm 1.4mm;
+  margin-bottom: 1.3mm;
+}
+
+.box-title {
+  font-size: 6.4pt;
+  font-weight: 800;
+  color: var(--brand);
+  margin-bottom: 0.6mm;
+  padding-bottom: 0.4mm;
+  border-bottom: 1px solid var(--tint);
+}
+
+/* ---------- جدول اقلام ---------- */
+table.items {
+  border-radius: 2mm;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+
+table.items th,
+table.items td {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid #e3ecf4;
+  height: 5.9mm;
+}
+
+table.items th:last-child,
+table.items td:last-child {
+  border-left: 0;
+}
+
+table.items th {
+  background: var(--brand);
+  color: #fff;
+  font-weight: 700;
+  font-size: 6.6pt;
+  border-bottom: 0;
+  border-left-color: rgba(255, 255, 255, 0.18);
+}
+
+table.items tbody tr:nth-child(even) td {
+  background: #f5f9fd;
+}
+
+table.items tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* ---------- جمع‌بندی ---------- */
+.payment-box {
+  border: 1px solid var(--line);
+  border-radius: 2mm;
+  background: #fbfdff;
+}
+
+.totals-box {
+  border: 1px solid var(--line);
+  border-radius: 2mm;
+  overflow: hidden;
+}
+
+.totals-box .line {
+  border-bottom: 1px solid #eaf1f8;
+}
+
+.totals-box .line:last-child,
+.totals-box .line.grand {
+  border-bottom: 0;
+  background: var(--brand);
+  color: #fff;
+  font-weight: 800;
+  font-size: 8.2pt;
+  padding: 1.2mm 1.8mm;
+}
+
+.words {
+  margin-top: 1.1mm;
+  padding: 1mm 2mm;
+  border-radius: 1.5mm;
+  border-right: 2.4px solid var(--accent);
+  background: var(--tint);
+  font-size: 6.6pt;
+  color: #33475b;
+}
+
+.words b {
+  color: var(--brand);
+}
+
+/* ---------- شرایط و امضاها ---------- */
+.terms {
+  border-top: 1px solid var(--line);
+  color: #5b738a;
+  padding-top: 1.1mm;
+}
+
+.signatures {
+  margin-top: 1.4mm;
+}
+
+.signature {
+  border: 1px dashed #b9cbda;
+  border-radius: 2mm;
+  background: #fcfdff;
+  border-top: 2px solid var(--brand);
+  padding-top: 1.2mm;
+}
+
+.signature b {
+  color: var(--brand);
+  font-size: 6.6pt;
+}
+
+.copy.filled .signature {
+  border-color: #dbe6ef;
+  border-top-color: var(--brand);
 }

@@ -12,10 +12,15 @@
       <option value="partial" {% if status_filter == 'partial' %}selected{% endif %}>پرداخت جزئی</option>
       <option value="paid" {% if status_filter == 'paid' %}selected{% endif %}>پرداخت‌شده</option>
     </select></div>
+    <div class="field"><label>بر عهده</label><select name="owner">
+      <option value="">همه</option>
+      <option value="self" {% if owner_filter == 'self' %}selected{% endif %}>خودم</option>
+      <option value="partner" {% if owner_filter == 'partner' %}selected{% endif %}>همکار</option>
+    </select></div>
     <div class="actions"><button class="btn btn-primary">فیلتر</button><a class="btn" href="{% url 'ledger:installment_list' %}">پاک‌کردن</a></div>
   </form>
   <div class="table-wrap"><table>
-    <thead><tr><th>مشتری</th><th>فروش</th><th>قسط</th><th>سررسید</th><th>مبلغ</th><th>پرداخت‌شده</th><th>مانده</th><th>وضعیت</th><th></th></tr></thead>
+    <thead><tr><th>مشتری</th><th>فروش</th><th>قسط</th><th>سررسید</th><th>مبلغ</th><th>پرداخت‌شده</th><th>مانده</th><th>وضعیت</th><th>بر عهده</th><th></th></tr></thead>
     <tbody>{% for row in rows %}{% with item=row.item %}
       <tr>
         <td><a href="{% url 'ledger:customer_detail' item.sale.customer.pk %}">{{ item.sale.customer.name }}</a></td>
@@ -26,12 +31,24 @@
         <td class="numeric">{{ item.paid_amount|toman }}</td>
         <td class="numeric">{{ item.remaining_amount|toman }}</td>
         <td>{% if row.status == 'paid' %}<span class="badge badge-ok">پرداخت‌شده</span>{% elif row.status == 'overdue' %}<span class="badge badge-danger">معوق</span>{% elif row.status == 'partial' %}<span class="badge badge-warn">پرداخت جزئی</span>{% else %}<span class="badge">در انتظار</span>{% endif %}</td>
+        <td>{% if item.sale.installments_on_partner %}<span class="badge badge-warn">{{ item.sale.get_installments_owner_display }}</span>{% else %}<span class="muted">خودم</span>{% endif %}</td>
         <td class="table-actions">
           {% if item.remaining_amount > 0 %}<a class="btn btn-sm btn-soft" href="{% url 'ledger:payment_create' %}?installment={{ item.pk }}">پرداخت</a>{% endif %}
           <a class="btn btn-sm" href="{% url 'ledger:reminder' item.pk %}">یادآوری</a>
+          <form method="post" action="{% url 'ledger:sale_installments_owner' item.sale.pk %}" style="display:inline">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            {% if item.sale.installments_on_partner %}
+            <input type="hidden" name="owner" value="self">
+            <button class="btn btn-sm btn-soft" type="submit">برگرداندن به من</button>
+            {% else %}
+            <input type="hidden" name="owner" value="partner">
+            <button class="btn btn-sm btn-soft" type="submit">بر عهده همکار</button>
+            {% endif %}
+          </form>
         </td>
       </tr>
-    {% endwith %}{% empty %}<tr><td colspan="9" class="empty">قسطی با این فیلتر پیدا نشد.</td></tr>{% endfor %}</tbody>
+    {% endwith %}{% empty %}<tr><td colspan="10" class="empty">قسطی با این فیلتر پیدا نشد.</td></tr>{% endfor %}</tbody>
   </table></div>
   {% if page_obj.has_other_pages %}
     <div class="pagination">

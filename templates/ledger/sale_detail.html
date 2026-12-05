@@ -4,6 +4,7 @@
 {% block page_title %}فروش #{{ sale.pk }}{% endblock %}
 {% block top_actions %}
 <a class="btn btn-sm btn-primary" href="{% url 'ledger:sale_invoice' sale.pk %}" target="_blank">چاپ فاکتور A5</a>
+<a class="btn btn-sm" href="{% url 'ledger:sale_proforma' sale.pk %}" target="_blank">پیش‌فاکتور A5</a>
 <a class="btn btn-sm" href="{% url 'ledger:sale_edit' sale.pk %}">اصلاح</a>
 {% if sale.status != 'returned' %}<a class="btn btn-sm" href="{% url 'ledger:sale_return' sale.pk %}">برگشت فروش</a>{% endif %}
 {% endblock %}
@@ -12,13 +13,15 @@
   <div class="card stat"><div class="stat-label">مبلغ کل</div><div class="stat-value">{{ sale.total_amount|toman }} <small>{{ currency_label }}</small></div></div>
   <div class="card stat"><div class="stat-label">پرداخت‌شده</div><div class="stat-value">{{ sale.paid_amount|toman }}</div><div class="stat-note">مانده: {{ sale.remaining_amount|toman }}</div></div>
   <div class="card stat accent"><div class="stat-label">پورسانت خالص</div><div class="stat-value">{{ sale.net_commission|toman }}</div><div class="stat-note">نرخ ذخیره‌شده: {{ sale.commission_rate|percent }}</div></div>
-  <div class="card stat warn"><div class="stat-label">زمان دریافت پورسانت</div><div class="stat-value">{{ sale.commission_due_date|jalali }}</div><div class="stat-note">اول ماه دوم بعد از ماه فروش</div></div>
+  <div class="card stat warn"><div class="stat-label">زمان دریافت پورسانت</div><div class="stat-value">{{ sale.commission_due_date|jalali }}</div><div class="stat-note">اول ماه بعد از ماه فروش</div></div>
 </div>
 
 <div class="detail-grid" style="margin-top:16px">
   <div class="card">
     <div class="card-head"><h2 class="card-title">مشخصات فروش</h2><span class="badge {{ sale.status|status_badge }}">{{ sale.get_status_display }}</span></div>
     <dl class="kv">
+      <dt>شماره فاکتور</dt><dd class="ltr">{{ sale.invoice_number|default:"—" }}</dd>
+      <dt>حالت کاری هنگام ثبت</dt><dd>{{ sale.get_operating_mode_display }}</dd>
       <dt>مشتری</dt><dd><a href="{% url 'ledger:customer_detail' sale.customer.pk %}">{{ sale.customer.name }}</a>{% if sale.customer.phone %} · <span class="ltr">{{ sale.customer.phone }}</span>{% endif %}</dd>
       <dt>فروشنده / ثبت‌کننده</dt><dd>{{ sale.seller.name }}{% if sale.seller_is_self %} <span class="badge badge-brand">خودم</span>{% else %} <span class="badge">دیگران</span>{% endif %}</dd>
       <dt>کالاها</dt><dd>{{ sale.items_summary }}{% if sale.model %} <span class="muted">· {{ sale.model }}</span>{% endif %}</dd>
@@ -26,6 +29,8 @@
       <dt>تاریخ و ساعت</dt><dd>{{ sale.sale_datetime|jalali_datetime }}</dd>
       <dt>نوع فروش</dt><dd>{{ sale.get_payment_type_display }}</dd>
       <dt>پیش‌پرداخت</dt><dd>{{ sale.down_payment|toman }} {{ currency_label }}</dd>
+      <dt>مسئول اقساط</dt><dd>{% if sale.installments_on_partner %}<span class="badge badge-warn">{{ sale.get_installments_owner_display }}</span>{% else %}خودم{% endif %}</dd>
+      <dt>قانون پورسانت اعمال‌شده</dt><dd>{{ sale.commission_reason|default:"—" }} ({{ sale.commission_rate|percent }})</dd>
       <dt>مبنای پورسانت</dt><dd>{{ sale.get_commission_base_type_display }} · {{ sale.commission_base_amount|toman }}</dd>
       <dt>پورسانت / برگشتی</dt><dd>{{ sale.commission_amount|toman }} / <span style="color:var(--danger)">{{ sale.commission_reversed|toman }}</span></dd>
       <dt>توضیحات</dt><dd>{{ sale.notes|default:"—"|linebreaksbr }}</dd>
@@ -42,7 +47,20 @@
       <a class="btn btn-primary" href="{% url 'ledger:payment_create' %}?sale={{ sale.pk }}">ثبت پرداخت برای این فروش</a>
       <a class="btn" href="{% url 'ledger:sale_edit' sale.pk %}">اصلاح فروش</a>
       <a class="btn" href="{% url 'ledger:sale_invoice' sale.pk %}" target="_blank">چاپ فاکتور A5</a>
+      <a class="btn" href="{% url 'ledger:sale_invoice' sale.pk %}">ارسال فاکتور با روبیکا</a>
+      <a class="btn" href="{% url 'ledger:sale_proforma' sale.pk %}" target="_blank">پیش‌فاکتور A5</a>
       <a class="btn" href="{% url 'ledger:commission_statement' %}">صورت‌حساب پورسانت</a>
+      <form method="post" action="{% url 'ledger:sale_installments_owner' sale.pk %}" style="display:inline">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        {% if sale.installments_on_partner %}
+        <input type="hidden" name="owner" value="self">
+        <button class="btn" type="submit">اقساط را به من برگردان</button>
+        {% else %}
+        <input type="hidden" name="owner" value="partner">
+        <button class="btn" type="submit">اقساط بر عهده همکار</button>
+        {% endif %}
+      </form>
     </div>
     <div class="alert alert-info" style="margin-top:14px">
       برای ویرایش مبلغ یا افزودن قسط، وضعیت «اصلاح‌شده» را انتخاب کنید. تغییرات در تاریخچه ثبت می‌شود.
@@ -95,24 +113,9 @@
           <td class="table-actions">
             {% if item.remaining_amount > 0 %}<a class="btn btn-sm btn-soft" href="{% url 'ledger:payment_create' %}?installment={{ item.pk }}">پرداخت</a>{% endif %}
             <a class="btn btn-sm" href="{% url 'ledger:reminder' item.pk %}">یادآوری</a>
-            <a class="btn btn-sm btn-soft" href="{% url 'ledger:followup_queue' %}?installment={{ item.pk }}">پیگیری</a>
           </td>
         </tr>
       {% empty %}<tr><td colspan="7" class="empty">برای این فروش قسطی تعریف نشده است.</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<div class="card" style="margin-top:16px">
-  <div class="card-head"><h2 class="card-title">تاریخچه پیگیری وصول</h2><span class="card-sub">{{ followups|length }} پیگیری</span></div>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>تاریخ و ساعت</th><th>قسط</th><th>نتیجه</th><th>تاریخ وعده</th><th>یادداشت</th></tr></thead>
-      <tbody>
-      {% for followup in followups %}
-        <tr><td>{{ followup.followed_at|jalali_datetime }}</td><td>{{ followup.installment.number }}</td><td>{{ followup.get_result_display }}</td><td>{{ followup.promise_date|jalali }}</td><td>{{ followup.note|default:"—" }}</td></tr>
-      {% empty %}<tr><td colspan="5" class="empty">هنوز پیگیری وصولی برای این فروش ثبت نشده است.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

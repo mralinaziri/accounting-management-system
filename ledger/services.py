@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import re
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -16,30 +15,32 @@ from .jalali import (
     first_day_of_jalali_month,
     format_jalali,
     normalize_digits,
-    parse_jalali_date,
-    parse_time,
     to_jalali_date,
 )
+from .textnorm import name_key, normalize_text
 from .models import (
+    CASH_PAYMENT_NOTE,
+    DOWN_PAYMENT_NOTE,
     AppSettings,
     AuditLog,
     Cheque,
+    CommissionPayout,
+    CommissionPayoutLine,
     CommissionSettlement,
     Customer,
     DayClose,
     MyInstallment,
     PeriodLock,
     TrashEntry,
-    ImportPage,
     ImportRow,
     Installment,
     InstallmentAllocation,
+    MoneyMovement,
     Payment,
-    Product,
+        Product,
     Sale,
     SaleItem,
-    Seller,
-)
+    )
 
 CENT = Decimal("0.01")
 HUNDRED = Decimal("100")
@@ -75,14 +76,40 @@ def ensure_period_open(when, *, action: str = "ثبت یا ویرایش") -> Non
     )
 
 
-def commission_rate(settings: AppSettings, is_self: bool) -> Decimal:
-    normal = money(settings.commission_normal)
-    own = money(settings.commission_self)
-    if not is_self:
-        return normal
-    if settings.commission_mode == AppSettings.CommissionMode.SUM:
-        return normal + own
-    return own
+def is_friday(when) -> bool:
+    """روز جمعه بر اساس تقویم شمسی، نه روز هفتهٔ میلادی."""
+    if when is None:
+        return False
+    jdate = to_jalali_date(when)
+    return bool(jdate is not None and jdate.weekday() == 6)
+
+
+def self_friday_rate(settings: AppSettings) -> Decimal:
+    """نرخ پورسانت فروش خودم (پیش‌فرض ۳٪) — مستقل از روز هفته."""
+    return money(settings.commission_self)
+
+
+def own_weekday_rate(settings: AppSettings) -> Decimal:
+    """نرخ پورسانت فروش همکارها (پیش‌فرض ۱٪) — مستقل از روز هفته."""
+    return money(settings.commission_normal)
+
+
+def commission_rate(settings: AppSettings, is_self: bool, when=None) -> Decimal:
+    """نرخ پورسانت فقط بر اساس فروشندهٔ فاکتور است، نه روز هفته.
+
+    - فروش خودم (هر روز، حتی جمعه): درصد پورسانت خودم (پیش‌فرض ۳٪).
+    - فروش هر همکار (فروشندهٔ غیر خودم): درصد پایه (پیش‌فرض ۱٪).
+
+    `when` فقط برای سازگاری با فراخوانی‌های قبلی پذیرفته می‌شود و اثری ندارد.
+    """
+    if is_self:
+        return money(settings.commission_self)
+    return money(settings.commission_normal)
+
+
+def commission_rule_label(settings: AppSettings, is_self: bool, when=None) -> str:
+    """توضیح خوانای قانونی که برای این فروش اعمال شده؛ روی فاکتور ذخیره می‌شود."""
+    return "فروش خودم" if is_self else "فروش همکار"
 
 
 def sale_collected(sale: Sale) -> Decimal:
@@ -138,6 +165,9 @@ def _json_sale(sale: Sale) -> dict:
         ],
         "total": str(sale.total_amount),
         "store_profit_percent": str(sale.store_profit_percent),
+        "invoice_number": sale.invoice_number,
+        "operating_mode": sale.operating_mode,
+        "commission_rule": sale.commission_reason,
         "commission_rate": str(sale.commission_rate),
         "commission_base_type": sale.commission_base_type,
         "commission_base_amount": str(sale.commission_base_amount),
@@ -183,6 +213,167 @@ def audit(
         source=source,
         actor=actor,
     )
+
+
+def trust_movement_summary(account) -> dict:
+    """مانده هر شخص در حساب امانی و تفکیک مطالبات بر اساس دسته.
+
+    ردیف‌های «نیازمند تأیید» در ماندهٔ قطعی حساب نمی‌شوند و جدا گزارش می‌شوند.
+    """
+    total_in = Decimal("0.00")
+    total_out = Decimal("0.00")
+    total_debt = Decimal("0.00")
+    total_paid = Decimal("0.00")
+    review_total = Decimal("0.00")
+    categories: dict[str, dict] = {}
+    rows: dict[str, dict] = {}
+    movements = account.movements.select_related("person").order_by(
+        "movement_date", "pk"
+    )
+    for movement in movements:
+        row = rows.setdefault(
+            movement.person_key,
+            {
+                "key": movement.person_key,
+                "label": movement.person_label,
+                "in_total": Decimal("0.00"),
+                "out_total": Decimal("0.00"),
+                "debt_total": Decimal("0.00"),
+                "paid_total": Decimal("0.00"),
+                "review_total": Decimal("0.00"),
+            },
+        )
+        direction = movement.direction
+        if movement.needs_review and direction == MoneyMovement.Direction.DEBT:
+            row["review_total"] += movement.amount
+            review_total += movement.amount
+        elif direction == MoneyMovement.Direction.IN:
+            row["in_total"] += movement.amount
+            total_in += movement.amount
+        elif direction == MoneyMovement.Direction.OUT:
+            row["out_total"] += movement.amount
+            total_out += movement.amount
+        elif direction == MoneyMovement.Direction.DEBT:
+            row["debt_total"] += movement.amount
+            total_debt += movement.amount
+        elif direction == MoneyMovement.Direction.PAID:
+            row["paid_total"] += movement.amount
+            total_paid += movement.amount
+        if direction in (MoneyMovement.Direction.DEBT, MoneyMovement.Direction.PAID):
+            bucket = categories.setdefault(
+                movement.category,
+                {"key": movement.category, "label": movement.get_category_display(),
+                 "debt": Decimal("0.00"), "paid": Decimal("0.00")},
+            )
+            if direction == MoneyMovement.Direction.DEBT:
+                bucket["debt"] += movement.amount
+            else:
+                bucket["paid"] += movement.amount
+    balances = []
+    for row in rows.values():
+        for key in ("in_total", "out_total", "debt_total", "paid_total", "review_total"):
+            row[key] = money(row[key])
+        row["balance"] = money(row["in_total"] - row["out_total"])
+        row["debt_balance"] = money(row["debt_total"] - row["paid_total"])
+        balances.append(row)
+    balances.sort(
+        key=lambda item: (-item["debt_balance"], -item["balance"], item["label"])
+    )
+    category_rows = sorted(categories.values(), key=lambda item: -item["debt"])
+    for item in category_rows:
+        item["debt"] = money(item["debt"])
+        item["paid"] = money(item["paid"])
+        item["balance"] = money(item["debt"] - item["paid"])
+    return {
+        "in_total": money(total_in),
+        "out_total": money(total_out),
+        "balance": money(total_in - total_out),
+        "debt_total": money(total_debt),
+        "paid_total": money(total_paid),
+        "owed": money(total_debt - total_paid),
+        "review_total": money(review_total),
+        "categories": category_rows,
+        "people": len(balances),
+        "balances": balances,
+        "negative": [row for row in balances if row["balance"] < 0],
+        "debtors": [row for row in balances if row["debt_balance"] > 0],
+        "review": [row for row in balances if row["review_total"] > 0],
+    }
+
+
+def record_trust_movement(
+    account,
+    *,
+    direction,
+    person=None,
+    person_name: str = "",
+    amount,
+    method,
+    movement_date: date | None = None,
+    reference: str = "",
+    note: str = "",
+    category: str = MoneyMovement.Category.OTHER,
+    needs_review: bool = False,
+) -> MoneyMovement:
+    """ثبت واریز مشتری یا انتقال از حساب امانی، با ثبت در تاریخچه تغییرات."""
+    amount = money(amount)
+    if amount <= 0:
+        raise LedgerError("مبلغ باید بیشتر از صفر باشد.")
+    person_name = (person_name or "").strip()
+    if not person and not person_name:
+        raise LedgerError(
+            "برای هر واریز یا انتقال، مشتری را انتخاب کنید یا نامش را بنویسید."
+        )
+    if direction not in set(MoneyMovement.Direction.values):
+        raise LedgerError("نوع حرکت (واریز یا انتقال) معتبر نیست.")
+    if method not in set(MoneyMovement.Method.values):
+        raise LedgerError("روش پرداخت / دریافت معتبر نیست.")
+    with transaction.atomic():
+        movement = MoneyMovement.objects.create(
+            account=account,
+            direction=direction,
+            person=person,
+            person_name="" if person else person_name,
+            amount=amount,
+            method=method,
+            movement_date=movement_date or timezone.localdate(),
+            reference=(reference or "").strip(),
+            note=(note or "").strip(),
+            category=category if category in set(MoneyMovement.Category.values) else MoneyMovement.Category.OTHER,
+            needs_review=bool(needs_review),
+        )
+        audit(
+            "money_movement",
+            movement.pk,
+            "create",
+            None,
+            {
+                "direction": movement.direction,
+                "person": movement.person_label,
+                "amount": str(movement.amount),
+                "method": movement.method,
+                "date": str(movement.movement_date),
+            },
+        )
+    return movement
+
+
+def delete_trust_movement(movement) -> None:
+    """حذف اشتباه‌های حساب امانی با ثبت قبلی در تاریخچه تغییرات."""
+    with transaction.atomic():
+        audit(
+            "money_movement",
+            movement.pk,
+            "delete",
+            {
+                "direction": movement.direction,
+                "person": movement.person_label,
+                "amount": str(movement.amount),
+                "date": str(movement.movement_date),
+            },
+            None,
+        )
+        movement.delete()
 
 
 def _installment_amounts(total: Decimal, count: int) -> list[Decimal]:
@@ -278,17 +469,13 @@ def _build_sale_items(data: dict) -> tuple[list[dict], Decimal, Decimal, Decimal
         gross = money(quantity * unit_price)
         if discount < 0 or discount > gross + CENT:
             raise LedgerError(f"تخفیف ردیف {index} با مبلغ ردیف سازگار نیست.")
-        product = raw.get("product")
-        if product is None and raw.get("product_id"):
-            product = Product.objects.filter(pk=raw.get("product_id")).first()
-        if product is None:
-            product = Product.objects.filter(name__iexact=name, is_deleted=False).first()
+        # کالا یک‌جا و فقط با ensure_product حل می‌شود تا مسیر تکراری نماند.
         line_total = money(gross - discount)
         subtotal += line_total
         items.append(
             {
                 "position": index,
-                "product": product,
+                "product": None,
                 "product_name": name,
                 "model": (raw.get("model") or "").strip()[:100],
                 "quantity": quantity,
@@ -306,6 +493,161 @@ def _build_sale_items(data: dict) -> tuple[list[dict], Decimal, Decimal, Decimal
     return items, subtotal, invoice_discount, total
 
 
+def find_product(name: str) -> Product | None:
+    """کالا را با نام یکسان پیدا می‌کند؛ کالای حذف‌شده هم برگردانده می‌شود تا رکورد تکراری ساخته نشود."""
+    key = name_key(name or "")
+    if not key:
+        return None
+    return Product.objects.filter(name_norm=key).order_by("is_deleted", "id").first()
+
+
+def ensure_product(name: str, *, model: str = "", price=None) -> Product | None:
+    """نام کالای تازهٔ فاکتور را یک‌بار در فهرست محصولات ذخیره می‌کند (بدون کالای تکراری)."""
+    cleaned = normalize_text(name or "").strip()
+    if not cleaned:
+        return None
+    existing = find_product(cleaned)
+    if existing:
+        return existing
+    return Product.objects.create(
+        name=cleaned[:180],
+        model=normalize_text(model or "").strip()[:100],
+        default_price=money(price or 0),
+    )
+
+
+def _sale_cheques(data: dict, sale_date: date) -> list[dict]:
+    """ردیف‌های چک فرم فروش؛ هر چک سررسید و مبلغ مستقل خودش را دارد."""
+    rows: list[dict] = []
+    for index, raw in enumerate(data.get("cheques") or [], start=1):
+        if not isinstance(raw, dict):
+            raise LedgerError(f"ردیف چک {index} معتبر نیست.")
+        amount = money(raw.get("amount") or 0)
+        if amount <= 0:
+            continue
+        due = raw.get("due_date") or add_jalali_months(
+            data.get("first_due_date") or add_jalali_months(sale_date, 1), index - 1
+        )
+        rows.append(
+            {
+                "number": ((raw.get("number") or "").strip() or str(index))[:60],
+                "bank_name": (raw.get("bank_name") or "").strip()[:120],
+                "amount": amount,
+                "due_date": due,
+            }
+        )
+    return rows
+
+
+def _check_payment_plan(
+    *, total: Decimal, down_payment: Decimal, cash_amount: Decimal, cheques: list[dict]
+) -> None:
+    """کنترل تطابق جمع‌ها: پیش‌پرداخت + نقدی + چک‌ها باید برابر مبلغ فاکتور باشد."""
+    if down_payment < 0 or cash_amount < 0:
+        raise LedgerError("پیش‌پرداخت و پرداخت نقدی نمی‌توانند منفی باشند.")
+    if down_payment + cash_amount > total + CENT:
+        raise LedgerError("جمع پیش‌پرداخت و پرداخت نقدی از مبلغ کل بیشتر است.")
+    if not cheques:
+        return
+    if down_payment + cash_amount >= total:
+        raise LedgerError(
+            "در فروش چکی/اقساطی، پیش‌پرداخت و نقدی نباید کل مبلغ را پوشش دهند. "
+            "یا مبلغ چک‌ها را کم کنید یا پرداخت را نقدی ثبت کنید."
+        )
+    expected = money(total - down_payment - cash_amount)
+    got = money(sum((row["amount"] for row in cheques), Decimal("0.00")))
+    if abs(got - expected) > CENT:
+        raise LedgerError(
+            f"جمع چک‌ها {got:,.0f} با مانده پرداختنی {expected:,.0f} برابر نیست؛ "
+            f"اختلاف {money(got - expected):,.0f}."
+        )
+
+
+def _expected_plan(
+    *, cheques: list[dict], count: int, first_due: date, remaining: Decimal
+) -> list[dict]:
+    if cheques:
+        return [
+            {"due_date": row["due_date"], "amount": row["amount"]} for row in cheques
+        ]
+    if count <= 0 or remaining <= 0:
+        return []
+    return [
+        {"due_date": add_jalali_months(first_due, index), "amount": amount}
+        for index, amount in enumerate(_installment_amounts(remaining, count))
+    ]
+
+
+def _current_plan(sale: Sale) -> list[dict]:
+    return [
+        {"due_date": item.due_date, "amount": money(item.amount)}
+        for item in sale.installments.order_by("number")
+    ]
+
+
+def _update_cheque_metadata(sale: Sale, cheques: list[dict]) -> None:
+    """در فروش دارای پرداخت، فقط شماره/بانک چک‌های واریزنشده به‌روز می‌شود؛
+
+    مبلغ/سررسید و اقساط دست نمی‌خورند تا تخصیص پرداخت‌ها نیمه‌کاره نشود.
+    """
+    received = list(
+        sale.cheques.filter(status=Cheque.Status.RECEIVED).order_by("due_date", "id")
+    )
+    if len(received) != len(cheques):
+        raise LedgerError(
+            "در فروش دارای پرداخت، تعداد چک‌ها را نمی‌توان تغییر داد؛ "
+            "ابتدا پرداخت‌ها را برگشت دهید."
+        )
+    buckets: dict[tuple, list[Cheque]] = {}
+    for cheque in received:
+        buckets.setdefault((money(cheque.amount), cheque.due_date), []).append(cheque)
+    for row in cheques:
+        bucket = buckets.get((money(row["amount"]), row["due_date"]))
+        if not bucket:
+            raise LedgerError(
+                "در فروش دارای پرداخت، مبلغ/سررسید چک‌ها را نمی‌توان تغییر داد؛ "
+                "ابتدا پرداخت‌ها را برگشت دهید."
+            )
+        cheque = bucket.pop(0)
+        changed = []
+        if cheque.number != row["number"]:
+            cheque.number = row["number"]
+            changed.append("number")
+        if cheque.bank_name != row["bank_name"]:
+            cheque.bank_name = row["bank_name"]
+            changed.append("bank_name")
+        if changed:
+            cheque.save(update_fields=changed + ["updated_at"])
+
+
+def _auto_payment_total(sale: Sale, note: str) -> Decimal:
+    value = sale.payments.filter(is_void=False, note=note).aggregate(
+        total=Sum("amount")
+    )["total"]
+    return money(value or 0)
+
+
+def _create_sale_cheques(sale: Sale, rows: list[dict]) -> list[Cheque]:
+    """برای هر چک یک قسط با همان مبلغ و سررسید می‌سازد؛ واریز چک بعداً پرداخت واقعی می‌سازد."""
+    created: list[Cheque] = []
+    for index, row in enumerate(rows, start=1):
+        cheque = Cheque.objects.create(
+            customer=sale.customer,
+            sale=sale,
+            amount=row["amount"],
+            number=row["number"],
+            bank_name=row["bank_name"],
+            due_date=row["due_date"],
+            status=Cheque.Status.RECEIVED,
+            note=f"چک فروش #{sale.pk}",
+        )
+        Installment.objects.create(
+            sale=sale, number=index, due_date=cheque.due_date, amount=cheque.amount
+        )
+        created.append(cheque)
+    return created
+
+
 def create_sale(data: dict, *, actor: str = "کاربر محلی", source: str = AuditLog.Source.MANUAL) -> Sale:
     ensure_period_open(data.get("sale_datetime"))
     settings = AppSettings.load()
@@ -313,15 +655,31 @@ def create_sale(data: dict, *, actor: str = "کاربر محلی", source: str =
     seller = data["seller"]
     items, _subtotal, invoice_discount, total = _build_sale_items(data)
     down_payment = money(data.get("down_payment") or 0)
+    cash_amount = money(data.get("cash_amount") or 0)
+    sale_date = data["sale_datetime"].date()
+    cheques = _sale_cheques(data, sale_date)
     if total <= 0:
         raise LedgerError("مبلغ کل فروش باید بزرگ‌تر از صفر باشد.")
-    if down_payment < 0 or down_payment > total:
-        raise LedgerError("پیش‌پرداخت نمی‌تواند منفی یا بیشتر از مبلغ کل باشد.")
-    if data.get("payment_type") == Sale.PaymentType.INSTALLMENT and data.get("installment_count"):
-        if down_payment >= total:
-            raise LedgerError("برای فروش اقساطی، پیش‌پرداخت نمی‌تواند کل مبلغ را پوشش دهد.")
+    _check_payment_plan(
+        total=total, down_payment=down_payment, cash_amount=cash_amount, cheques=cheques
+    )
+    payment_type = data.get("payment_type") or Sale.PaymentType.CASH
+    if cheques:
+        payment_type = Sale.PaymentType.INSTALLMENT
+    installment_count = int(data.get("installment_count") or 0)
+    if (
+        payment_type == Sale.PaymentType.INSTALLMENT
+        and not cheques
+        and installment_count
+        and down_payment + cash_amount >= total
+    ):
+        raise LedgerError("برای فروش اقساطی، پیش‌پرداخت و نقدی نمی‌تواند کل مبلغ را پوشش دهد.")
 
     with transaction.atomic():
+        for item in items:
+            item["product"] = ensure_product(
+                item["product_name"], model=item["model"], price=item["unit_price"]
+            )
         sale = Sale.objects.create(
             customer=customer,
             seller=seller,
@@ -332,19 +690,31 @@ def create_sale(data: dict, *, actor: str = "کاربر محلی", source: str =
             total_amount=total,
             invoice_discount=invoice_discount,
             store_profit_percent=money(data.get("store_profit_percent") or 0),
-            commission_rate=commission_rate(settings, seller.is_self),
+            commission_rate=commission_rate(settings, seller.is_self, data["sale_datetime"]),
+            commission_reason=commission_rule_label(
+                settings, seller.is_self, data["sale_datetime"]
+            ),
+            operating_mode=settings.operating_mode,
             commission_base_type=settings.commission_base,
             commission_base_amount=total,
             commission_amount=Decimal("0.00"),
             commission_reversed=Decimal("0.00"),
             sale_datetime=data["sale_datetime"],
-            payment_type=data.get("payment_type") or Sale.PaymentType.CASH,
+            payment_type=payment_type,
             status=data.get("status") or Sale.Status.ACTIVE,
             down_payment=down_payment,
             notes=(data.get("notes") or "").strip(),
             attachment=data.get("attachment"),
             source_import_page=data.get("source_import_page"),
         )
+        invoice_number = (data.get("invoice_number") or "").strip()
+        if not invoice_number:
+            jdate = to_jalali_date(sale.sale_datetime)
+            invoice_number = (
+                f"{jdate.year}-{sale.pk:05d}" if jdate else f"{sale.pk:05d}"
+            )
+        sale.invoice_number = invoice_number
+        sale.save(update_fields=["invoice_number", "updated_at"])
         for item in items:
             SaleItem.objects.create(sale=sale, **item)
         recalculate_commission(sale)
@@ -359,16 +729,28 @@ def create_sale(data: dict, *, actor: str = "کاربر محلی", source: str =
                 method=data.get("down_payment_method") or Payment.Method.CASH,
                 pos=down_pos,
                 pos_name=(data.get("down_payment_pos_name") or (down_pos.name if down_pos else "")).strip(),
-                note="پیش‌پرداخت فروش",
+                note=DOWN_PAYMENT_NOTE,
                 source_import_page=data.get("source_import_page"),
             )
             allocate_payment(prepayment)
 
-        if sale.payment_type == Sale.PaymentType.INSTALLMENT and data.get("installment_count"):
-            first_due = data.get("first_due_date") or add_jalali_months(
-                sale.sale_datetime.date(), 1
+        if cash_amount > 0:
+            cash_payment = Payment.objects.create(
+                customer=customer,
+                sale=sale,
+                amount=cash_amount,
+                paid_at=data["sale_datetime"],
+                method=Payment.Method.CASH,
+                note=CASH_PAYMENT_NOTE,
+                source_import_page=data.get("source_import_page"),
             )
-            build_installments(sale, int(data["installment_count"]), first_due)
+            allocate_payment(cash_payment)
+
+        if cheques:
+            _create_sale_cheques(sale, cheques)
+        elif payment_type == Sale.PaymentType.INSTALLMENT and installment_count > 0:
+            first_due = data.get("first_due_date") or add_jalali_months(sale_date, 1)
+            build_installments(sale, installment_count, first_due)
         recalculate_commission(sale)
         audit("sale", sale.pk, "create", None, _json_sale(sale), source, actor)
     return sale
@@ -380,17 +762,46 @@ def update_sale(sale: Sale, data: dict, *, actor: str = "کاربر محلی") -
     with transaction.atomic():
         old = _json_sale(sale)
         items, _subtotal, invoice_discount, total = _build_sale_items(data)
+        for item in items:
+            item["product"] = ensure_product(
+                item["product_name"], model=item["model"], price=item["unit_price"]
+            )
         if total <= 0:
             raise LedgerError("مبلغ کل فروش باید بزرگ‌تر از صفر باشد.")
         down_payment = money(data.get("down_payment") or 0)
-        if down_payment < 0 or down_payment > total:
-            raise LedgerError("پیش‌پرداخت معتبر نیست.")
+        cash_amount = money(data.get("cash_amount") or 0)
+        sale_date = data["sale_datetime"].date()
+        cheques = _sale_cheques(data, sale_date)
+        _check_payment_plan(
+            total=total, down_payment=down_payment, cash_amount=cash_amount, cheques=cheques
+        )
+        payment_type = data.get("payment_type") or Sale.PaymentType.CASH
+        if cheques:
+            payment_type = Sale.PaymentType.INSTALLMENT
+        installment_count = int(data.get("installment_count") or 0)
         has_payments = sale.payments.filter(is_void=False).exists()
-        if has_payments and data.get("installment_count") is not None:
-            if sale.installments.exists():
+        if has_payments:
+            # پرداخت‌های واقعی حذف نمی‌شوند؛ فقط ویرایش‌هایی که با آن‌ها نمی‌خواند رد می‌شوند.
+            if _auto_payment_total(sale, DOWN_PAYMENT_NOTE) != down_payment or (
+                _auto_payment_total(sale, CASH_PAYMENT_NOTE) != cash_amount
+            ):
                 raise LedgerError(
-                    "برای فروش دارای پرداخت، تغییر جدول اقساط مجاز نیست؛ ابتدا پرداخت‌ها را برگشت دهید."
+                    "برای فروش دارای پرداخت، تغییر پیش‌پرداخت یا پرداخت نقدی مجاز نیست؛ "
+                    "ابتدا پرداخت‌ها را برگشت دهید."
                 )
+            expected = _expected_plan(
+                cheques=cheques,
+                count=installment_count,
+                first_due=data.get("first_due_date") or add_jalali_months(sale_date, 1),
+                remaining=money(total - down_payment - cash_amount),
+            )
+            if expected != _current_plan(sale):
+                raise LedgerError(
+                    "برای فروش دارای پرداخت، تغییر جدول اقساط/چک مجاز نیست؛ "
+                    "ابتدا پرداخت‌ها را برگشت دهید."
+                )
+            # شماره/بانک چک واریزنشده باید با فرم یکی بماند، نه اینکه بی‌صدا نادیده گرفته شود.
+            _update_cheque_metadata(sale, cheques)
 
         sale.customer = data["customer"]
         sale.seller = data["seller"]
@@ -402,7 +813,16 @@ def update_sale(sale: Sale, data: dict, *, actor: str = "کاربر محلی") -
         sale.invoice_discount = invoice_discount
         sale.store_profit_percent = money(data.get("store_profit_percent") or 0)
         sale.sale_datetime = data["sale_datetime"]
-        sale.payment_type = data.get("payment_type") or Sale.PaymentType.CASH
+        # نرخ باید با فروشنده/تاریخ جدید از قانون خوانده شود؛ وگرنه نرخ قبلی روی
+        # فروش فروشندهٔ دیگر باقی می‌ماند (خطای واقعی فروش همکار با ۳٪).
+        rules = AppSettings.load()
+        sale.commission_rate = commission_rate(rules, sale.seller_is_self, sale.sale_datetime)
+        sale.commission_reason = commission_rule_label(
+            rules, sale.seller_is_self, sale.sale_datetime
+        )
+        if (data.get("invoice_number") or "").strip():
+            sale.invoice_number = data["invoice_number"].strip()
+        sale.payment_type = payment_type
         sale.status = data.get("status") or Sale.Status.ACTIVE
         sale.down_payment = down_payment
         sale.notes = (data.get("notes") or "").strip()
@@ -415,13 +835,37 @@ def update_sale(sale: Sale, data: dict, *, actor: str = "کاربر محلی") -
         for item in items:
             SaleItem.objects.create(sale=sale, **item)
 
-        if not has_payments and data.get("installment_count") is not None:
+        if not has_payments:
+            # برنامه قبلی (اقساط، چک‌های واریزنشده و پرداخت‌های خودکار) با برنامه جدید جایگزین می‌شود.
             sale.installments.all().delete()
-            if sale.payment_type == Sale.PaymentType.INSTALLMENT and int(data["installment_count"]) > 0:
+            sale.cheques.all().delete()
+            if down_payment > 0:
+                prepayment = Payment.objects.create(
+                    customer=sale.customer,
+                    sale=sale,
+                    amount=down_payment,
+                    paid_at=sale.sale_datetime,
+                    method=Payment.Method.CASH,
+                    note=DOWN_PAYMENT_NOTE,
+                )
+                allocate_payment(prepayment)
+            if cash_amount > 0:
+                cash_payment = Payment.objects.create(
+                    customer=sale.customer,
+                    sale=sale,
+                    amount=cash_amount,
+                    paid_at=sale.sale_datetime,
+                    method=Payment.Method.CASH,
+                    note=CASH_PAYMENT_NOTE,
+                )
+                allocate_payment(cash_payment)
+            if cheques:
+                _create_sale_cheques(sale, cheques)
+            elif payment_type == Sale.PaymentType.INSTALLMENT and installment_count > 0:
                 build_installments(
                     sale,
-                    int(data["installment_count"]),
-                    data.get("first_due_date") or add_jalali_months(sale.sale_datetime.date(), 1),
+                    installment_count,
+                    data.get("first_due_date") or add_jalali_months(sale_date, 1),
                 )
         if has_payments:
             # مبلغ کل و پرداخت‌ها نباید ناسازگار شوند
@@ -998,30 +1442,57 @@ def customer_totals(customer: Customer) -> dict:
     }
 
 
-def commission_payout_reminders(today: date | None = None, months_back: int = 12) -> list[dict]:
-    """پورسانت هر ماه با تأخیر دو ماه (اول ماه دوم بعد) قابل دریافت است."""
+def legacy_commission_rows() -> list[dict]:
+    """پورسانت‌های قدیمی/برج (مثل پورسانت برج ۶ تا ۸) با ماندهٔ پرداخت‌نشده."""
+    rows = []
+    for item in CommissionSettlement.objects.order_by("settled_at", "pk"):
+        rows.append(
+            {
+                "id": item.pk,
+                "label": item.title or f"پورسانت برج {item.amount:,.0f}",
+                "earned": money(item.amount),
+                "paid": money(item.amount_paid),
+                "amount": item.remaining_amount,
+                "due_date": item.settled_at.date() if item.settled_at else None,
+                "ready": True,
+                "settled": item.is_settled,
+                "status_label": item.status_label,
+            }
+        )
+    return rows
+
+
+def commission_payout_reminders(
+    today: date | None = None, months_back: int = 12, include_settled: bool = False
+) -> list[dict]:
+    """پورسانت هر ماه با یک ماه تأخیر (پایان ماه بعد) قابل دریافت است و ماه جاری یادآوری نمی‌شود.
+
+    امروز در آذر باشیم: یادآوری از آبان و قبل از آن است، نه آذر که هنوز تمام نشده.
+    """
     today = today or timezone.localdate()
     today_j = to_jalali_date(today)
     assert today_j is not None
     reminders: list[dict] = []
-    for offset in range(months_back):
+    for offset in range(1, months_back + 1):
         total = today_j.year * 12 + (today_j.month - 1) - offset
         year, month = total // 12, total % 12 + 1
         start = first_day_of_jalali_month(year, month)
         next_total = total + 1
         end = first_day_of_jalali_month(next_total // 12, next_total % 12 + 1)
-        sales = Sale.objects.filter(
-            sale_datetime__date__gte=start, sale_datetime__date__lt=end
-        ).exclude(status=Sale.Status.RETURNED)
-        earned = sum((sale.net_commission for sale in sales), Decimal("0.00"))
-        settled = (
-            CommissionSettlement.objects.filter(period_year=year, period_month=month).aggregate(
-                total=Sum("amount")
-            )["total"]
-            or Decimal("0.00")
+        sales = list(
+            Sale.objects.filter(
+                sale_datetime__date__gte=start, sale_datetime__date__lt=end
+            ).exclude(status=Sale.Status.RETURNED)
         )
-        balance = money(earned - settled)
-        if balance <= 0:
+        earned = sum((sale.net_commission for sale in sales), Decimal("0.00"))
+        paid = sum(
+            (sale.commission_paid_amount for sale in sales), Decimal("0.00")
+        )
+        balance = money(earned - paid)
+        if earned <= 0:
+            continue
+        # ماه تسویه‌شده فقط وقتی خواسته شود (جدول ماه‌به‌ماه «پورسانت من») می‌آید.
+        if balance <= 0 and not include_settled:
             continue
         due = commission_payout_date(start)
         year_label = format_jalali(start).split("/")[0]
@@ -1031,28 +1502,258 @@ def commission_payout_reminders(today: date | None = None, months_back: int = 12
                 "month": month,
                 "label": f"{MONTHS[month - 1]} {year_label}",
                 "earned": money(earned),
-                "settled": money(settled),
+                "paid": money(paid),
                 "amount": balance,
                 "due_date": due,
                 "ready": bool(due and due <= today),
+                "settled": balance <= 0,
             }
         )
+    if include_settled:
+        return sorted(reminders, key=lambda item: (item["year"], item["month"]), reverse=True)
     return sorted(reminders, key=lambda item: (not item["ready"], item["due_date"]))
 
 
-def commission_totals() -> dict:
-    sales = Sale.objects.all()
-    earned = sum((sale.net_commission for sale in sales), Decimal("0.00"))
-    returned = sum((sale.commission_reversed for sale in sales), Decimal("0.00"))
-    settled = CommissionSettlement.objects.aggregate(total=Sum("amount"))["total"] or Decimal(
+def commission_totals(today=None) -> dict:
+    """سه مفهوم مستقل: پورسانت ایجادشده، سررسیدشده و پرداخت‌شده.
+
+    دریافتی‌های قدیمی (پورسانت برج) در `CommissionSettlement` نگهداری می‌شوند اما
+    سند پرداخت پورسانت فروش‌های فروشگاه نیستند و از طلب فروش‌ها کم نمی‌شوند؛
+    فقط برای شفافیت به‌صورت `legacy_received` برگردانده می‌شوند.
+    """
+    today = today or timezone.localdate()
+    sales = list(Sale.objects.all())
+    earned = Decimal("0.00")
+    returned = Decimal("0.00")
+    due = Decimal("0.00")
+    due_paid = Decimal("0.00")
+    pending = Decimal("0.00")
+    for sale in sales:
+        net = sale.net_commission
+        paid = sale.commission_paid_amount
+        earned += net
+        returned += sale.commission_reversed
+        sale_due = sale.commission_due_date
+        if sale_due and sale_due <= today and sale.status != Sale.Status.RETURNED:
+            due += net
+            due_paid += min(paid, net)
+        else:
+            pending += net
+    paid_total = CommissionPayoutLine.objects.aggregate(total=Sum("amount"))["total"] or Decimal(
         "0.00"
     )
+    legacy = CommissionSettlement.objects.aggregate(
+        total=Sum("amount"), paid=Sum("amount_paid")
+    )
+    legacy_total = Decimal(str(legacy["total"] or 0))
+    legacy_received = Decimal(str(legacy["paid"] or 0))
+    legacy_outstanding = money(legacy_total - legacy_received)
     return {
         "earned": money(earned + returned),
         "reversed": money(returned),
         "net": money(earned),
-        "settled": money(settled),
-        "payable": money(earned - Decimal(str(settled))),
+        "due": money(due),
+        "pending": money(pending),
+        "paid": money(paid_total),
+        "due_unpaid": money(due - due_paid),
+        "unpaid": money(earned - Decimal(str(paid_total))),
+        "legacy_received": money(legacy_received),
+        "legacy_total": money(legacy_total),
+        "legacy_outstanding": legacy_outstanding,
+        "payable": money(earned - Decimal(str(paid_total))),
+        # سازگاری با صفحات قبلی که «settled» را نشان می‌دهند.
+        "settled": money(paid_total),
+    }
+
+
+def record_commission_payout(
+    *,
+    amount,
+    paid_at=None,
+    reference: str = "",
+    note: str = "",
+    allocations: dict[int, Decimal] | None = None,
+    actor: str = "کاربر محلی",
+) -> CommissionPayout:
+    """ثبت سند دریافت پورسانت و تخصیصش به فروش‌ها (پیش‌فرض: قدیمی‌ترین سررسید اول).
+
+    بدون این سند، هیچ مبلغی از طلب پورسانت کم نمی‌شود و بیش از ماندهٔ هر فروش
+    تخصیص نمی‌یابد.
+    """
+    amount = money(amount)
+    if amount <= 0:
+        raise LedgerError("مبلغ دریافت پورسانت باید بزرگ‌تر از صفر باشد.")
+    with transaction.atomic():
+        payout = CommissionPayout.objects.create(
+            amount=amount,
+            paid_at=paid_at or timezone.localdate(),
+            reference=(reference or "").strip(),
+            note=(note or "").strip(),
+        )
+        if allocations:
+            total_manual = sum((money(value) for value in allocations.values()), Decimal("0.00"))
+            if total_manual > amount + CENT:
+                raise LedgerError("جمع تخصیص از مبلغ دریافت بیشتر است.")
+            for sale_id, value in allocations.items():
+                value = money(value)
+                if value <= 0:
+                    continue
+                sale = Sale.objects.select_for_update().filter(pk=sale_id).first()
+                if not sale:
+                    raise LedgerError("فروش انتخاب‌شده پیدا نشد.")
+                if value > sale.commission_remaining_amount + CENT:
+                    raise LedgerError(
+                        f"مبلغ تخصیص برای فروش #{sale.pk} از مانده پورسانت آن بیشتر است."
+                    )
+                CommissionPayoutLine.objects.create(payout=payout, sale=sale, amount=value)
+        else:
+            remaining = amount
+            open_sales = (
+                Sale.objects.select_for_update()
+                .exclude(status=Sale.Status.RETURNED)
+                .order_by("sale_datetime", "pk")
+            )
+            for sale in open_sales:
+                if remaining <= 0:
+                    break
+                space = sale.commission_remaining_amount
+                if space <= 0:
+                    continue
+                value = min(space, remaining)
+                CommissionPayoutLine.objects.create(payout=payout, sale=sale, amount=money(value))
+                remaining -= value
+            if remaining > CENT:
+                raise LedgerError(
+                    "مبلغ دریافت از مجموع پورسانت پرداخت‌نشده بیشتر است؛ "
+                    f"حداکثر {amount - remaining:,.0f} قابل تخصیص است."
+                )
+        audit(
+            "commission_payout",
+            payout.pk,
+            "create",
+            None,
+            {
+                "amount": str(payout.amount),
+                "paid_at": str(payout.paid_at),
+                "allocated": str(payout.allocated_amount),
+            },
+            actor=actor,
+        )
+    return payout
+
+
+def record_month_commission_payout(
+    *,
+    year: int,
+    month: int,
+    amount: Decimal | None = None,
+    full: bool = False,
+    paid_at=None,
+    reference: str = "",
+    note: str = "",
+    actor: str = "کاربر محلی",
+) -> CommissionPayout:
+    """ثبت دریافت پورسانت یک ماه شمسی مشخص.
+
+    تیک «پرداخت شد» یعنی کل ماندهٔ همان ماه، و مبلغ دستی فقط همان مقدار را از
+    قدیمی‌ترین فروش همان ماه کسر می‌کند؛ بقیهٔ ماه‌ها دست نمی‌خورند.
+    """
+    year = int(year)
+    month = int(month)
+    if not 1 <= month <= 12:
+        raise LedgerError("ماه انتخاب‌شده معتبر نیست.")
+    start = first_day_of_jalali_month(year, month)
+    total = year * 12 + (month - 1) + 1
+    end = first_day_of_jalali_month(total // 12, total % 12 + 1)
+    label = f"{MONTHS[month - 1]} {year}"
+    with transaction.atomic():
+        sales = (
+            Sale.objects.select_for_update()
+            .filter(sale_datetime__date__gte=start, sale_datetime__date__lt=end)
+            .exclude(status=Sale.Status.RETURNED)
+            .order_by("sale_datetime", "pk")
+        )
+        open_sales = []
+        for sale in sales:
+            space = sale.commission_remaining_amount
+            if space > 0:
+                open_sales.append((sale, space))
+        balance = money(sum((space for _, space in open_sales), Decimal("0.00")))
+        if not open_sales:
+            raise LedgerError(f"برای {label} پورسانت پرداخت‌نشده‌ای نمانده است.")
+        if full:
+            value = balance
+        else:
+            value = money(amount)
+            if value <= 0:
+                raise LedgerError("مبلغ پرداخت‌شده باید بزرگ‌تر از صفر باشد.")
+            if value > balance:
+                raise LedgerError(
+                    f"مبلغ واردشده از ماندهٔ {label} ({balance:,.0f}) بیشتر است."
+                )
+        allocations: dict[int, Decimal] = {}
+        left = value
+        for sale, space in open_sales:
+            if left <= 0:
+                break
+            part = money(min(space, left))
+            allocations[sale.pk] = part
+            left -= part
+        return record_commission_payout(
+            amount=value,
+            paid_at=paid_at,
+            reference=reference,
+            note=note or f"پورسانت {label}",
+            allocations=allocations,
+            actor=actor,
+        )
+
+
+def recalc_all_commissions(*, dry_run: bool = False) -> dict:
+    """نرخ و مبلغ پورسانت همهٔ فروش‌ها را با قاعدهٔ فعلی بازمحاسبه می‌کند.
+
+    نرخ هر فروش موقع ثبت روی خودش ذخیره می‌شود؛ بعد از تغییر قاعده باید یک‌بار
+    اجرا شود تا فروش‌های قبلی هم با نرخ درست حساب شوند.
+    """
+    settings_obj = AppSettings.load()
+    before_total = Decimal("0.00")
+    after_total = Decimal("0.00")
+    changed: list[dict] = []
+    with transaction.atomic():
+        for sale in Sale.objects.order_by("sale_datetime", "pk"):
+            old_rate = sale.commission_rate
+            old_net = money(sale.commission_amount - sale.commission_reversed)
+            before_total += old_net
+            sale.commission_rate = commission_rate(
+                settings_obj, sale.seller_is_self, sale.sale_datetime
+            )
+            sale.commission_reason = commission_rule_label(
+                settings_obj, sale.seller_is_self, sale.sale_datetime
+            )
+            sale.save(update_fields=["commission_rate", "commission_reason", "updated_at"])
+            recalculate_commission(sale)
+            sale.refresh_from_db()
+            after_total += sale.net_commission
+            if old_rate != sale.commission_rate or old_net != sale.net_commission:
+                audit(
+                    "sale",
+                    sale.pk,
+                    "recalc_commission",
+                    {"rate": str(old_rate), "net": str(old_net)},
+                    {"rate": str(sale.commission_rate), "net": str(sale.net_commission)},
+                    source=AuditLog.Source.SYSTEM,
+                    actor="بازمحاسبهٔ سیستم",
+                )
+                changed.append(
+                    {"sale": sale, "old_rate": old_rate, "old_net": old_net}
+                )
+        if dry_run:
+            transaction.set_rollback(True)
+    return {
+        "changed": len(changed),
+        "before": money(before_total),
+        "after": money(after_total),
+        "rows": changed,
     }
 
 

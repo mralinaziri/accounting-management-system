@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.utils import timezone
 
 from .textnorm import name_key, normalize_text, parse_jalali_month
@@ -14,15 +15,16 @@ from .jalali import (
     format_jalali,
     parse_jalali_date,
     parse_time,
-    to_jalali_date,
 )
 from .models import (
+    CASH_PAYMENT_NOTE,
     AppSettings,
     AiProfile,
+    Cheque,
     CommissionSettlement,
     Customer,
     ImportRow,
-    InstallmentFollowUp,
+    MoneyMovement,
     Payment,
     PosDevice,
     Product,
@@ -102,6 +104,9 @@ class SaleForm(forms.Form):
         max_length=300, required=False, label="آدرس مشتری",
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
+    invoice_number = forms.CharField(
+        max_length=40, required=False, label="شماره فاکتور (خالی = خودکار)"
+    )
     seller = forms.ModelChoiceField(
         queryset=Seller.objects.filter(active=True), label="فروشنده / ثبت‌کننده"
     )
@@ -120,7 +125,10 @@ class SaleForm(forms.Form):
     sale_time = forms.CharField(max_length=8, required=False, label="ساعت")
     payment_type = forms.ChoiceField(choices=Sale.PaymentType.choices, label="نوع فروش")
     status = forms.ChoiceField(choices=Sale.Status.choices, label="وضعیت فروش")
-    down_payment = MoneyField(initial=0, label="پیش‌پرداخت")
+    # یک مبلغ نقدی برای همین امروز؛ پیش‌پرداخت و پرداخت نقدی دو فیلد جدا و تکراری نبودند.
+    down_payment = MoneyField(initial=0, label="پیش‌پرداخت / پرداخت نقدی")
+    cash_amount = MoneyField(initial=0, required=False, label="پرداخت نقدی قبلی")
+    cheques_json = forms.CharField(required=False, widget=forms.HiddenInput)
     installment_count = forms.IntegerField(
         min_value=0, max_value=120, required=False, initial=0, label="تعداد اقساط"
     )
@@ -133,6 +141,8 @@ class SaleForm(forms.Form):
         self.settings = AppSettings.load()
         super().__init__(*args, **kwargs)
         self.fields["total_amount"].label += f" ({self.settings.get_currency_display()})"
+        self.fields["cash_amount"].widget = forms.HiddenInput()
+        self.fields["down_payment"].label += f" ({self.settings.get_currency_display()})"
         self.fields["product_name"].widget.attrs.update(
             {"list": "product-options", "autocomplete": "off"}
         )
@@ -187,12 +197,86 @@ class SaleForm(forms.Form):
         elif not cleaned.get("total_amount"):
             self.add_error("total_amount", "مبلغ کل فروش را وارد کنید.")
             return cleaned
+        total = cleaned.get("total_amount") or Decimal("0.00")
+        down_payment = cleaned.get("down_payment") or Decimal("0.00")
+        cash_amount = cleaned.get("cash_amount") or Decimal("0.00")
+        if down_payment < 0 or cash_amount < 0:
+            self.add_error(None, "پیش‌پرداخت و پرداخت نقدی نمی‌توانند منفی باشند.")
+            return cleaned
+        if down_payment + cash_amount > total + Decimal("0.01"):
+            self.add_error(None, "جمع پیش‌پرداخت و پرداخت نقدی از مبلغ کل فاکتور بیشتر است.")
+            return cleaned
+        cheques = self._parse_cheques(cleaned.get("cheques_json") or "")
+        if cheques is None:
+            return cleaned
+        cleaned["cheques"] = cheques
+        if cheques:
+            # کنترل تطابق جمع‌ها یک‌جا در سرویس انجام می‌شود تا پیام و منطق تکراری نباشد.
+            cleaned["installment_count"] = len(cheques)
+            cleaned["payment_type"] = Sale.PaymentType.INSTALLMENT
         if cleaned.get("payment_type") == Sale.PaymentType.INSTALLMENT:
-            if (cleaned.get("installment_count") or 0) and cleaned.get(
-                "down_payment", Decimal("0")
-            ) >= cleaned.get("total_amount", Decimal("0")):
-                raise ValidationError("در فروش اقساطی، پیش‌پرداخت نباید کل مبلغ را پوشش دهد.")
+            if not cheques and (cleaned.get("installment_count") or 0) <= 0:
+                self.add_error(
+                    "installment_count",
+                    "تعداد اقساط را وارد کنید یا ردیف چک‌ها را کامل کنید.",
+                )
+            elif down_payment + cash_amount >= total:
+                self.add_error(
+                    None, "در فروش اقساطی، پیش‌پرداخت و نقدی نباید کل مبلغ را پوشش دهند."
+                )
         return cleaned
+
+    def _parse_cheques(self, raw: str):
+        if not raw.strip():
+            return []
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            self.add_error("cheques_json", "ساختار ردیف چک‌ها معتبر نیست؛ صفحه را دوباره باز کنید.")
+            return None
+        if isinstance(parsed, dict):
+            parsed = parsed.get("cheques", [])
+        if not isinstance(parsed, list):
+            self.add_error("cheques_json", "ساختار ردیف چک‌ها معتبر نیست.")
+            return None
+        rows = []
+        for index, raw_row in enumerate(parsed, start=1):
+            if not isinstance(raw_row, dict):
+                self.add_error("cheques_json", f"ردیف چک {index} معتبر نیست.")
+                return None
+            try:
+                amount = Decimal(
+                    normalize_text(str(raw_row.get("amount") or ""))
+                    .replace(",", "")
+                    .replace("٬", "")
+                    .replace("٫", ".")
+                    .replace("تومان", "")
+                    .replace("ریال", "")
+                    .strip()
+                ).quantize(Decimal("0.01"))
+            except Exception:
+                self.add_error("cheques_json", f"مبلغ چک {index} معتبر نیست.")
+                return None
+            if amount <= 0:
+                self.add_error("cheques_json", f"مبلغ چک {index} باید بزرگ‌تر از صفر باشد.")
+                return None
+            due_text = str(raw_row.get("due_date") or "").strip()
+            due_date = parse_jalali_date(due_text) if due_text else None
+            if due_text and due_date is None:
+                self.add_error(
+                    "cheques_json",
+                    f"تاریخ سررسید چک {index} معتبر نیست؛ نمونه: ۱۴۰۴/۰۵/۱۲",
+                )
+                return None
+            rows.append(
+                {
+                    "number": (str(raw_row.get("number") or "").strip()[:60]) or str(index),
+                    "bank_name": str(raw_row.get("bank_name") or "").strip()[:120],
+                    "amount": amount,
+                    "due_date": due_date,
+                }
+            )
+        return rows
 
     def _parse_items(self, raw: str):
         if not raw.strip():
@@ -297,6 +381,7 @@ class SaleForm(forms.Form):
         sale_time = parse_time(data.get("sale_time"))
         return {
             "customer": self._resolve_customer(),
+            "invoice_number": data.get("invoice_number", ""),
             "seller": data["seller"],
             "product": data.get("product"),
             "product_name": data.get("product_name", ""),
@@ -308,6 +393,8 @@ class SaleForm(forms.Form):
             "payment_type": data["payment_type"],
             "status": data["status"],
             "down_payment": data.get("down_payment") or Decimal("0.00"),
+            "cash_amount": data.get("cash_amount") or Decimal("0.00"),
+            "cheques": data.get("cheques") or [],
             "installment_count": data.get("installment_count") or 0,
             "first_due_date": data.get("first_due_date"),
             "notes": data.get("notes", ""),
@@ -325,6 +412,7 @@ class SaleForm(forms.Form):
                 "customer_national_code": sale.customer.national_code,
                 "customer_postal_code": sale.customer.postal_code,
                 "customer_address": sale.customer.address,
+                "invoice_number": sale.invoice_number,
                 "seller": sale.seller_id,
                 "product": sale.product_id,
                 "product_name": sale.product_name,
@@ -360,6 +448,29 @@ class SaleForm(forms.Form):
                 "payment_type": sale.payment_type,
                 "status": sale.status,
                 "down_payment": sale.down_payment,
+                "cash_amount": sum(
+                    (
+                        payment.amount
+                        for payment in sale.payments.filter(
+                            is_void=False, note=CASH_PAYMENT_NOTE
+                        )
+                    ),
+                    Decimal("0.00"),
+                ),
+                "cheques_json": json.dumps(
+                    [
+                        {
+                            "number": cheque.number,
+                            "bank_name": cheque.bank_name,
+                            "amount": str(cheque.amount),
+                            "due_date": format_jalali(cheque.due_date),
+                        }
+                        for cheque in sale.cheques.filter(
+                            status=Cheque.Status.RECEIVED
+                        ).order_by("due_date", "id")
+                    ],
+                    ensure_ascii=False,
+                ),
                 "installment_count": sale.installments.count(),
                 "first_due_date": format_jalali(sale.installments.first().due_date)
                 if sale.installments.exists()
@@ -435,13 +546,54 @@ class PaymentForm(forms.Form):
 class CustomerForm(forms.ModelForm):
     class Meta:
         model = Customer
-        fields = ["name", "phone", "national_code", "postal_code", "address", "note"]
+        fields = [
+            "name",
+            "phone",
+            "national_code",
+            "postal_code",
+            "address",
+            "rubika_chat_id",
+            "telegram_chat_id",
+            "bale_chat_id",
+            "note",
+        ]
+        labels = {
+            "rubika_chat_id": "شناسه چت روبیکا (chat_id)",
+            "telegram_chat_id": "شناسه چت تلگرام (chat_id)",
+            "bale_chat_id": "شناسه چت بله (chat_id)",
+        }
         widgets = {
             "note": forms.Textarea(attrs={"rows": 3}),
             "name": forms.TextInput(
                 attrs={"data-customer-name": "1", "autocomplete": "off"}
             ),
+            "rubika_chat_id": forms.TextInput(
+                attrs={
+                    "placeholder": "مثلاً b0...",
+                    "autocomplete": "off",
+                    "dir": "ltr",
+                }
+            ),
+            "telegram_chat_id": forms.TextInput(
+                attrs={"placeholder": "مثلاً 123456789", "autocomplete": "off", "dir": "ltr"}
+            ),
+            "bale_chat_id": forms.TextInput(
+                attrs={"placeholder": "مثلاً 123456789", "autocomplete": "off", "dir": "ltr"}
+            ),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["rubika_chat_id"].help_text = (
+            "برای ارسال فاکتور و پیام تبلیغاتی؛ مشتری باید یک بار به ربات شما پیام داده باشد. "
+            "خالی بماند یعنی برای این مشتری ارسال روبیکا فعال نیست."
+        )
+        self.fields["telegram_chat_id"].help_text = (
+            "اختیاری؛ فقط برای پیام تبلیغاتی وقتی روبیکا در دسترس نیست. مشتری باید یک بار به ربات تلگرام پیام داده باشد."
+        )
+        self.fields["bale_chat_id"].help_text = (
+            "اختیاری؛ جایگزین بعدی اگر روبیکا و تلگرام در دسترس نباشند."
+        )
 
 
 class MergeCustomersForm(forms.Form):
@@ -503,6 +655,22 @@ class ProductForm(forms.ModelForm):
         fields = ["name", "brand", "model", "category", "default_price", "note"]
         widgets = {"note": forms.Textarea(attrs={"rows": 2})}
 
+    def clean(self):
+        cleaned = super().clean()
+        name = normalize_text(cleaned.get("name") or "")
+        if not name:
+            return cleaned
+        existing = Product.objects.filter(name_norm=name_key(name))
+        if self.instance.pk:
+            existing = existing.exclude(pk=self.instance.pk)
+        duplicate = existing.first()
+        if duplicate:
+            raise ValidationError(
+                f"کالای «{duplicate.name}» از قبل در فهرست محصولات هست؛ "
+                "به‌جای ساخت دوباره، همان کالا را ویرایش کنید تا قیمت و سابقه یکی بماند."
+            )
+        return cleaned
+
 
 class SellerForm(forms.ModelForm):
     class Meta:
@@ -528,29 +696,132 @@ class SettingsForm(forms.ModelForm):
             "store_phone",
             "store_address",
             "currency",
+            "operating_mode",
             "commission_normal",
             "commission_self",
             "commission_mode",
             "commission_base",
             "commission_mode_confirmed",
             "followup_days",
+            "rubika_token",
+            "telegram_token",
+            "bale_token",
         ]
-        widgets = {"store_address": forms.TextInput()}
+        widgets = {
+            "store_address": forms.TextInput(),
+            "rubika_token": forms.PasswordInput(
+                render_value=False, attrs={"autocomplete": "off"}
+            ),
+            "telegram_token": forms.PasswordInput(
+                render_value=False, attrs={"autocomplete": "off"}
+            ),
+            "bale_token": forms.PasswordInput(
+                render_value=False, attrs={"autocomplete": "off"}
+            ),
+        }
         labels = {
-            "commission_normal": "درصد پایه روی هر فروش (٪)",
-            "commission_self": "درصد اضافه وقتی خودم می‌فروشم (٪)",
-            "commission_mode": "حالت محاسبه پورسانت",
+            "store_name": "نام فروشگاه (برای سربرگ فاکتور A5)",
+            "store_phone": "تلفن فروشگاه",
+            "store_address": "نشانی فروشگاه",
+            "currency": "واحد پول و نمایش",
+            "operating_mode": "حالت کاری برنامه (Operating Mode)",
+            "commission_normal": "درصد پورسانت فروش همکارها — هر فروشندهٔ دیگر (٪)",
+            "commission_self": "درصد پورسانت فروش خودم (٪)",
+            "commission_mode": "حالت محاسبه پورسانت (سازگاری با سوابق قدیمی)",
             "commission_base": "مبنای پورسانت",
             "commission_mode_confirmed": "حالت پورسانت را بررسی و تأیید کردم",
             "followup_days": "تا چند روز آینده در صف یادآوری سررسید نمایش داده شود؟",
+            "rubika_token": "توکن ربات روبیکا (از @BotFather)",
+            "telegram_token": "توکن ربات تلگرام (از @BotFather)",
+            "bale_token": "توکن ربات بله (از @BotFather)",
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # فرم‌های قدیمی/API بدون این فیلد هم باید معتبر بمانند؛ مقدار فعلی حفظ می‌شود.
+        self.fields["operating_mode"].required = False
+        self._existing_tokens = {
+            name: (getattr(self.instance, name) or "").strip()
+            for name in ("rubika_token", "telegram_token", "bale_token")
+        }
+        hints = {
+            "rubika_token": "برای ارسال PDF فاکتور و پیام تبلیغاتی در روبیکا",
+            "telegram_token": "کانال جایگزین پیام تبلیغاتی وقتی روبیکا در دسترس نیست",
+            "bale_token": "کانال جایگزین بعد از روبیکا و تلگرام",
+        }
+        for name, hint in hints.items():
+            masked = getattr(self.instance, f"masked_{name}") or "ثبت نشده"
+            self.fields[name].help_text = (
+                f"{hint}؛ از @BotFather توکن بگیرید. توکن فعلی: {masked} — "
+                "خالی بماند یعنی تغییر نکند."
+            )
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        for name, existing in self._existing_tokens.items():
+            if not (self.cleaned_data.get(name) or "").strip():
+                setattr(obj, name, existing)
+        if commit:
+            obj.save()
+        return obj
 
     def clean(self):
         cleaned = super().clean()
+        if not cleaned.get("operating_mode"):
+            cleaned["operating_mode"] = self.instance.operating_mode
         if cleaned.get("commission_normal") is None or cleaned.get("commission_self") is None:
             raise ValidationError("درصدهای پورسانت را وارد کنید.")
         if cleaned.get("followup_days") is None:
             cleaned["followup_days"] = 2
+        return cleaned
+
+
+class MoneyMovementForm(forms.ModelForm):
+    amount = MoneyField(label="مبلغ", required=True)
+    movement_date = JalaliDateField(label="تاریخ", required=True)
+
+    class Meta:
+        model = MoneyMovement
+        fields = [
+            "direction",
+            "category",
+            "person",
+            "person_name",
+            "amount",
+            "method",
+            "movement_date",
+            "reference",
+            "note",
+            "needs_review",
+        ]
+        labels = {
+            "direction": "نوع حرکت",
+            "category": "دسته",
+            "person": "مشتری (اگر در لیست است)",
+            "person_name": "یا نام شخص (اگر مشتری نیست)",
+            "method": "روش پرداخت / دریافت",
+            "reference": "شماره پیگیری یا رسید",
+            "note": "توضیحات",
+            "needs_review": "ماهیت این تراکنش روشن نیست و باید تأیید شود",
+        }
+        widgets = {"note": forms.Textarea(attrs={"rows": 2})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # بدون برش؛ ModelChoiceField روی کوئری‌ست بریده‌شده نمی‌تواند انتخاب را بررسی کند.
+        self.fields["person"].queryset = Customer.objects.filter(
+            is_deleted=False
+        ).only("id", "name").order_by("name")
+        self.fields["movement_date"].initial = timezone.localdate()
+        # دسته اختیاری است؛ نبودنش نباید ثبت حرکت را رد کند.
+        self.fields["category"].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        if not cleaned.get("person") and not (cleaned.get("person_name") or "").strip():
+            raise ValidationError(
+                "برای هر واریز یا انتقال، مشتری را انتخاب کنید یا نامش را بنویسید."
+            )
         return cleaned
 
 
@@ -648,18 +919,32 @@ class ImportRowForm(forms.ModelForm):
         return cleaned
 
 
-class InstallmentFollowUpForm(forms.ModelForm):
-    promise_date = JalaliDateField(required=False, label="تاریخ وعده پرداخت (شمسی)")
+class CommissionPayoutForm(forms.Form):
+    """ثبت سند دریافت پورسانت از فروشگاه (نه صرفاً تغییر عدد)."""
 
-    class Meta:
-        model = InstallmentFollowUp
-        fields = ["result", "promise_date", "note"]
-        widgets = {"note": forms.TextInput(attrs={"maxlength": 500, "placeholder": "مثلاً گفت پنجشنبه حقوق می‌گیرم کارت به کارت می‌کنم"})}
+    paid_date = JalaliDateField(label="تاریخ دریافت")
+    amount = MoneyField(min_value=Decimal("0.01"), label="مبلغ دریافت‌شده")
+    reference = forms.CharField(max_length=100, required=False, label="شماره پیگیری / مرجع")
+    note = forms.CharField(required=False, label="توضیحات", widget=forms.Textarea(attrs={"rows": 2}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["paid_date"].initial = timezone.localdate()
+
+
+class MonthCommissionPayoutForm(forms.Form):
+    """دریافت پورسانت یک ماه مشخص: تیک «پرداخت شد» یا مبلغ جزئی."""
+
+    month_year = forms.IntegerField(min_value=1300, max_value=1500)
+    month_month = forms.IntegerField(min_value=1, max_value=12)
+    full = forms.BooleanField(required=False)
+    amount = MoneyField(required=False, label="مبلغ پرداخت‌شده")
+    reference = forms.CharField(max_length=100, required=False)
 
     def clean(self):
         cleaned = super().clean()
-        if cleaned.get("result") == InstallmentFollowUp.Result.PROMISED and not cleaned.get("promise_date"):
-            self.add_error("promise_date", "برای وعده پرداخت، تاریخ وعده را وارد کنید.")
+        if not cleaned.get("full") and not cleaned.get("amount"):
+            raise ValidationError("مبلغ پرداخت‌شده را وارد کنید یا تیک «پرداخت شد» را بزنید.")
         return cleaned
 
 
@@ -680,6 +965,9 @@ class CommissionSettlementForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["amount"].label = "مبلغ دریافت‌شده"
+        self.fields["reference"].label = "مرجع"
+        self.fields["note"].label = "توضیح"
+        self.fields["note"].widget.attrs["rows"] = 3
 
     def clean_period_month(self):
         raw = (self.cleaned_data.get("period_month") or "").strip()
@@ -708,7 +996,7 @@ class QuickEntryForm(forms.Form):
         widget=forms.Textarea(
             attrs={
                 "rows": 4,
-                "placeholder": "مثال: امروز خودم یه لباسشویی پاکشوما فروختم ۲۸ تومن به خانم احمدی، ۱۰ تومن کارت کشید پوز ملت ساعت ۵ عصر، بقیه ۲ تا قسط ماهانه",
+                "placeholder": "مثال: امروز خودم یه لباسشویی پاکشوما فروختم ۲۸ تومن به خانم احمدی، ۱۰ تومن کارت کشید پوز ملت ساعت ۵ عصر، بقیه ۲ تا قسط ماهانه\nیا: ۲ میلیون از آقای کریمی گرفتم پوز ملت\nیا: چک ۵ میلیونی شماره ۱۲۳۴ بانک ملت از خانم رضایی\nیا: مشتری جدید آقای سلطانی ۰۹۱۲۳۴۵۶۷۸۹",
             }
         ),
         label="متن خودمانی",
@@ -834,3 +1122,38 @@ class ReminderForm(forms.Form):
     custom_text = forms.CharField(
         widget=forms.Textarea(attrs={"rows": 3}), required=False, label="متن دلخواه (اختیاری)"
     )
+
+
+class BroadcastForm(forms.Form):
+    """ارسال متن تبلیغاتی با ربات‌های پیام‌رسان به مشتریان انتخاب‌شده."""
+
+    text = forms.CharField(
+        label="متن پیام تبلیغاتی",
+        max_length=3000,
+        widget=forms.Textarea(
+            attrs={"rows": 6, "placeholder": "مثلاً: جشنوارهٔ پایان فصل؛ ۱۰٪ تخفیف روی همهٔ کالاها تا آخر هفته."}
+        ),
+        help_text="حداکثر ۳۰۰۰ نویسه. متن برای هر مشتری جداگانه ارسال می‌شود.",
+    )
+    customers = forms.ModelMultipleChoiceField(
+        label="مشتریان گیرنده",
+        queryset=Customer.objects.none(),
+        widget=forms.CheckboxSelectMultiple,
+        help_text="مشتریانی که دست‌کم در یکی از پیام‌رسان‌ها (روبیکا، تلگرام یا بله) شناسهٔ چت دارند در این فهرست هستند.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        qs = (
+            Customer.objects.filter(is_deleted=False)
+            .filter(
+                Q(rubika_chat_id__gt="")
+                | Q(telegram_chat_id__gt="")
+                | Q(bale_chat_id__gt="")
+            )
+            .order_by("name")
+        )
+        self.fields["customers"].queryset = qs
+        self.fields["customers"].label_from_instance = lambda customer: (
+            f"{customer.name} — {customer.phone}" if customer.phone else customer.name
+        )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from django.test import TestCase
 from django.utils import timezone
 
 from .models import Customer, Sale

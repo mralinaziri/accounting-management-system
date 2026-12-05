@@ -9,7 +9,6 @@ import uuid
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from decimal import Decimal
 
 from django.conf import settings
 
@@ -18,6 +17,10 @@ from .models import AiProfile
 
 class AIError(Exception):
     pass
+
+
+class AITimeout(AIError):
+    """سرویس هوش مصنوعی در زمان مقرر پاسخ نداد."""
 
 
 @dataclass
@@ -87,7 +90,10 @@ def chat(
             pass
         raise AIError(_error_message(exc.code, body)) from exc
     except TimeoutError as exc:
-        raise AIError("درخواست هوش مصنوعی زمان‌بندی شد (Timeout). اتصال اینترنت یا سرویس را بررسی کنید.") from exc
+        raise AITimeout(
+            "سرویس هوش مصنوعی در زمان مقرر پاسخ نداد (Timeout). اتصال اینترنت را بررسی "
+            "کنید و کمی بعد دوباره تلاش کنید."
+        ) from exc
     except urllib.error.URLError as exc:
         reason = str(getattr(exc, "reason", "قطع ارتباط"))
         raise AIError(f"ارتباط با سرویس هوش مصنوعی برقرار نشد: {reason}") from exc
@@ -336,30 +342,49 @@ def extract_receipt(profile: AiProfile, image_file) -> dict:
 def quick_entry_prompt(profile: AiProfile) -> str:
     return _system(
         profile,
-        "متن خودمانی کاربر را به JSON تبدیل کن. ساختار: "
-        "{\"customer_name\":\"\",\"seller_name\":\"\",\"is_self\":true,"
+        "متن خودمانی کاربر را بخوان و بگو به کدام دفتر مربوط است. فقط JSON برگردان. "
+        "کلید kind یکی از این چهار حالت است: sale (فروش کالا)، payment (پرداخت/دریافت پول از مشتری)، "
+        "customer (ثبت مشتری جدید) یا cheque (چک دریافتی). ساختار: "
+        "{\"kind\":\"sale|payment|customer|cheque\",\"customer_name\":\"\",\"customer_phone\":\"\",\"address\":\"\","
+        "\"seller_name\":\"\",\"is_self\":true,"
         "\"items\":[{\"product_name\":\"\",\"model\":\"\",\"quantity\":1,"
         "\"unit_price_text\":\"\",\"discount_text\":\"\",\"notes\":\"\"}],"
         "\"product_name\":\"\",\"model\":\"\",\"total_amount_text\":\"\",\"down_payment_text\":\"\","
-        "\"payment_type\":\"cash|installment\",\"payment_amount_text\":\"\",\"payment_method\":\"pos|cash|card_to_card|cheque|transfer\","
+        "\"payment_type\":\"cash|installment\",\"payment_amount_text\":\"\",\"amount_text\":\"\","
+        "\"payment_method\":\"pos|cash|card_to_card|cheque|transfer\","
         "\"pos_name\":\"\",\"date_text\":\"\",\"time_text\":\"\",\"installment_count\":0,"
+        "\"cheque_number\":\"\",\"bank_name\":\"\",\"due_date_text\":\"\","
         "\"confidence\":0.0,\"notes\":\"\"}. "
-        "عبارت‌های خودمانی مثل «۲۸ تومن» یعنی ۲۸ میلیون تومان؛ amount_text را با شکل روشن "
+        "برای فروش از items و total_amount_text استفاده کن. برای پرداخت مبلغ را در amount_text بگذار. "
+        "برای چک مبلغ در amount_text، شماره در cheque_number، بانک در bank_name و تاریخ چک در due_date_text. "
+        "برای مشتری جدید فقط نام، تلفن و آدرس را پر کن. "
+        "عبارت‌های خودمانی مثل «۲۸ تومن» یعنی ۲۸ میلیون تومان؛ مبلغ‌ها را با شکل روشن "
         "«۲۸ میلیون تومان» برگردان. هیچ مبلغ یا قسطی را محاسبه نکن؛ فقط برداشت خود را برگردان. "
         "اگر فاکتور چند کالا دارد، همه را در آرایه items با نام، مدل، تعداد، قیمت واحد و تخفیف ردیف بگذار. "
-        "اگر مبهم است confidence را کم کن و در notes بنویس."
+        "اگر نوع متن روشن نیست kind را sale بگذار و confidence را کم کن و در notes بنویس."
     )
 
 
-def parse_quick_entry(profile: AiProfile, text: str) -> dict:
-    result = chat(
-        profile,
-        [
-            {"role": "system", "content": quick_entry_prompt(profile)},
-            {"role": "user", "content": text},
-        ],
-        model=profile.model,
-    )
+def parse_quick_entry(profile: AiProfile, text: str, *, timeout: int | None = None) -> dict:
+    timeout = timeout or getattr(settings, "AI_QUICK_TIMEOUT", settings.AI_DEFAULT_TIMEOUT)
+    for attempt in range(2):
+        try:
+            result = chat(
+                profile,
+                [
+                    {"role": "system", "content": quick_entry_prompt(profile)},
+                    {"role": "user", "content": text},
+                ],
+                model=profile.model,
+                timeout=timeout,
+            )
+            break
+        except AITimeout:
+            if attempt == 1:
+                raise AITimeout(
+                    "پاسخ هوش مصنوعی در زمان مقرر نرسید (Timeout) حتی پس از تلاش دوباره. "
+                    "اتصال اینترنت یا سرویس را بررسی کنید و کمی بعد دوباره بفرستید."
+                ) from None
     parsed = parse_json(result.text)
     if not isinstance(parsed, dict):
         raise AIError("پاسخ ثبت سریع ساختار معتبر نداشت.")
@@ -419,9 +444,3 @@ def test_profile(profile: AiProfile) -> dict:
         result["vision_error"] = str(exc)
     return result
 
-
-def decimal_preview(value: str) -> Decimal | None:
-    try:
-        return Decimal(str(value).replace(",", "").strip())
-    except Exception:
-        return None

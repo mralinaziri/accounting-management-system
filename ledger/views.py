@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-import json
+import time
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -15,9 +15,12 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from . import ai
+from . import messengers
+from . import rubika
 from . import selfheal as heal
 from .backup import (
     apply_pending_restore,
@@ -26,22 +29,23 @@ from .backup import (
     clear_pending_restore,
     create_backup,
     list_backups,
-    restore_backup,
     save_pending_restore,
 )
+from .defaults import DEFAULT_OWNER_SELLER
 from .demo import create_demo_data, purge_demo_data
 from .forms import (
     AiProfileForm,
     AppSettings,
     BackupRestoreForm,
+    BroadcastForm,
     ChequeForm,
-    CommissionSettlementForm,
+    CommissionPayoutForm,
+    MonthCommissionPayoutForm,
     CustomerForm,
     DayCloseForm,
-    ExportForm,
     ImportRowForm,
-    InstallmentFollowUpForm,
     MergeCustomersForm,
+    MoneyMovementForm,
     MyInstallmentForm,
     PeriodUnlockForm,
     PaymentForm,
@@ -53,7 +57,6 @@ from .forms import (
     SellerForm,
     SettingsForm,
 )
-from .followup import followup_queue as build_followup_queue
 from .import_service import commit_approved, process_page, receipt_prefill
 from .jalali import (
     MONTHS,
@@ -71,13 +74,15 @@ from .models import (
     AiProfile,
     AuditLog,
     Cheque,
+    CommissionPayout,
     CommissionSettlement,
     Customer,
     DayClose,
     ImportPage,
     ImportRow,
     Installment,
-    InstallmentFollowUp,
+    MoneyAccount,
+    MoneyMovement,
     MyInstallment,
     Payment,
     PeriodLock,
@@ -91,19 +96,23 @@ from .models import (
 from .services import (
     DuplicatePaymentError,
     LedgerError,
+    recalc_all_commissions,
     anomalies,
     audit,
     bounce_cheque,
     change_sale_status,
     cheque_totals,
     commission_payout_reminders,
+    commission_rate,
     commission_totals,
+    legacy_commission_rows,
     create_cheque,
     create_my_installments,
     create_payment,
     create_sale,
     customer_totals,
     day_close_lines,
+    delete_trust_movement,
     deposit_cheque,
     installment_status,
     link_payment,
@@ -112,12 +121,17 @@ from .services import (
     move_to_trash,
     my_installment_totals,
     purge_expired_trash,
+    record_commission_payout,
+    record_month_commission_payout,
+    record_trust_movement,
     restore_from_trash,
     save_day_close,
     parse_amount_text,
     pay_my_installment,
     reset_my_installment,
     sale_duplicate_warning,
+    self_friday_rate,
+    trust_movement_summary,
     undo_cheque_deposit,
     update_payment,
     update_sale,
@@ -145,6 +159,15 @@ def _date_label(start, end) -> str:
     if end:
         return f"تا {format_jalali(end)}"
     return "همه تاریخ‌ها"
+
+
+def _product_names() -> list[str]:
+    """نام کالاها برای پیشنهاد در فرم فروش، بدون تکرار و مرتب‌شده."""
+    names = set(Product.objects.filter(is_deleted=False).values_list("name", flat=True))
+    names.update(
+        SaleItem.objects.order_by("-created_at").values_list("product_name", flat=True)[:300]
+    )
+    return sorted(names)
 
 
 def _filter_sales(request):
@@ -254,15 +277,14 @@ def _export_rows(request, filename: str, headers: list[str], rows: list[list]):
 
 def dashboard(request):
     today = timezone.localdate()
+    settings_obj = AppSettings.load()
+    seller_mode = settings_obj.is_seller_mode
     month_start, month_end = jalali_month_range(today)
     today_sales = Sale.objects.filter(sale_datetime__date=today).exclude(status=Sale.Status.RETURNED)
     month_sales = Sale.objects.filter(
         sale_datetime__date__gte=month_start, sale_datetime__date__lt=month_end
     ).exclude(status=Sale.Status.RETURNED)
     today_payments = Payment.objects.filter(paid_at__date=today, is_void=False)
-    month_payments = Payment.objects.filter(
-        paid_at__date__gte=month_start, paid_at__date__lt=month_end, is_void=False
-    )
     pos_today = (
         today_payments.values("pos_name")
         .annotate(total=Sum("amount"), count=Count("id"))
@@ -277,21 +299,60 @@ def dashboard(request):
     ]
     totals = commission_totals()
     payout_reminders = commission_payout_reminders(today)
+    seller_rows = list(
+        month_sales.values("seller__name", "seller__is_self")
+        .annotate(
+            total=Sum("total_amount"),
+            count=Count("id"),
+            commission=Sum("commission_amount"),
+        )
+        .order_by("-total")
+    )
+    my_rows = [row for row in seller_rows if row["seller__is_self"]]
+    other_rows = [row for row in seller_rows if not row["seller__is_self"]]
+    unpaid_sales = Sale.objects.exclude(status=Sale.Status.RETURNED)
+    customer_debt = _sum(unpaid_sales, "total_amount") - _sum(
+        Payment.objects.filter(is_void=False), "amount"
+    )
+    # کل حساب کتاب با همکار: پورسانت سررسیدهٔ پرداخت‌نشده + طلب ثبت‌شدهٔ من از او.
+    trust_account_obj = MoneyAccount.load()
+    trust = trust_movement_summary(trust_account_obj)
+    account_due = money(
+        totals["due_unpaid"] + trust["owed"] + totals["legacy_outstanding"]
+    )
     context = {
         "today": today,
+        "operating_mode": settings_obj.operating_mode,
+        "operating_mode_label": settings_obj.operating_mode_label,
+        "is_seller_mode": seller_mode,
+        "seller_rows": seller_rows,
+        "my_month_total": sum((row["total"] or Decimal("0.00") for row in my_rows), Decimal("0.00")),
+        "my_month_count": sum(row["count"] for row in my_rows),
+        "other_month_total": sum((row["total"] or Decimal("0.00") for row in other_rows), Decimal("0.00")),
+        "other_month_count": sum(row["count"] for row in other_rows),
+        "my_month_commission": sum(
+            (row["commission"] or Decimal("0.00") for row in my_rows), Decimal("0.00")
+        ),
+        "other_month_commission": sum(
+            (row["commission"] or Decimal("0.00") for row in other_rows), Decimal("0.00")
+        ),
+        "paid_today_total": _sum(today_payments, "amount"),
+        "customer_debt_total": money(customer_debt),
+        "trust_account": trust_account_obj,
+        "trust_summary": trust,
+        "account_owed_total": account_due,
+        "account_due_commission": totals["due_unpaid"],
+        "account_legacy_outstanding": totals["legacy_outstanding"],
         "today_label": format_jalali(today, "long"),
         "month_label": format_jalali(month_start, "long"),
         "today_sales_total": _sum(today_sales, "total_amount"),
         "today_sales_count": today_sales.count(),
         "month_sales_total": _sum(month_sales, "total_amount"),
         "month_sales_count": month_sales.count(),
-        "today_collected": _sum(today_payments, "amount"),
-        "month_collected": _sum(month_payments, "amount"),
         "commission": totals,
         "commission_reminders": payout_reminders,
         "commission_reminder": next((item for item in payout_reminders if item["ready"]), payout_reminders[0] if payout_reminders else None),
         "backup_status": backup_status(),
-        "followup_queue": build_followup_queue(),
         "pos_today": pos_today,
         "overdue": overdue[:8],
         "overdue_count": len(overdue),
@@ -363,14 +424,7 @@ def sale_create(request):
             "title": "ثبت فروش جدید",
             "is_edit": False,
             "warnings": warnings,
-            "product_names": list(
-                Product.objects.filter(is_deleted=False).values_list("name", flat=True)[:300]
-            )
-            + list(
-                SaleItem.objects.order_by("-created_at")
-                .values_list("product_name", flat=True)
-                .distinct()[:300]
-            ),
+            "product_names": _product_names(),
             "customer_names": Customer.objects.filter(is_deleted=False).values_list("name", flat=True)[:500],
         },
     )
@@ -382,7 +436,7 @@ def sale_detail(request, pk: int):
         .prefetch_related("items"), pk=pk
     )
     payments = sale.payments.select_related("pos").filter(is_void=False)
-    installments = sale.installments.prefetch_related("allocations", "followups").all()
+    installments = sale.installments.prefetch_related("allocations").all()
     return render(
         request,
         "ledger/sale_detail.html",
@@ -390,9 +444,6 @@ def sale_detail(request, pk: int):
             "sale": sale,
             "payments": payments,
             "installments": installments,
-            "followups": InstallmentFollowUp.objects.filter(
-                installment__sale=sale
-            ).select_related("installment")[:30],
             "audit_logs": AuditLog.objects.filter(entity="sale", object_id=str(pk))[:12],
         },
     )
@@ -426,32 +477,377 @@ def sale_edit(request, pk: int):
             "is_edit": True,
             "sale": sale,
             "warnings": warnings,
-            "product_names": list(
-                Product.objects.filter(is_deleted=False).values_list("name", flat=True)[:300]
-            )
-            + list(
-                SaleItem.objects.order_by("-created_at")
-                .values_list("product_name", flat=True)
-                .distinct()[:300]
-            ),
+            "product_names": _product_names(),
             "customer_names": Customer.objects.filter(is_deleted=False).values_list("name", flat=True)[:500],
         },
     )
 
 
+def _invoice_sale(pk: int) -> Sale:
+    return get_object_or_404(
+        Sale.objects.select_related("customer", "seller", "product").prefetch_related("items"),
+        pk=pk,
+    )
+
+
 @require_GET
 def sale_invoice(request, pk: int):
-    sale = get_object_or_404(
-        Sale.objects.select_related("customer", "seller", "product").prefetch_related("items"), pk=pk
-    )
+    sale = _invoice_sale(pk)
+    shop = AppSettings.load()
     return render(
         request,
         "ledger/sale_invoice.html",
         {
             "sale": sale,
-            "shop": AppSettings.load(),
+            "shop": shop,
+            "auto_print": request.GET.get("print") == "1",
+            "rubika_ready": bool((shop.rubika_token or "").strip()),
+            "rubika_chats": request.session.pop(f"rubika_chats_{pk}", None),
+            "invoice_caption": rubika.caption(sale, shop),
+            "rubika_web": "https://web.rubika.ir",
+        },
+    )
+
+
+@require_GET
+def sale_proforma(request, pk: int):
+    """پیش‌فاکتور A5: نسخهٔ قیمت‌گذاری برای مشتری، جدا از سند فروش."""
+    sale = _invoice_sale(pk)
+    shop = AppSettings.load()
+    return render(
+        request,
+        "ledger/sale_proforma.html",
+        {
+            "sale": sale,
+            "shop": shop,
             "auto_print": request.GET.get("print") == "1",
         },
+    )
+
+
+@require_GET
+def sale_invoice_pdf(request, pk: int):
+    sale = _invoice_sale(pk)
+    try:
+        payload = rubika.html_to_pdf(rubika.invoice_html(sale, AppSettings.load()))
+    except rubika.RubikaError as exc:
+        messages.error(request, str(exc))
+        return redirect("ledger:sale_invoice", pk=pk)
+    # در نسخه دسکتاپ فایل واقعاً در پوشه Downloads ذخیره می‌شود (نه باز شدن PDF داخل پنجره).
+    return _deliver_file(
+        request,
+        payload,
+        f"hesabdar-invoice-{sale.pk}.pdf",
+        "application/pdf",
+    )
+
+
+@require_GET
+def sale_contact_vcard(request, pk: int):
+    """کارت مخاطب (vCard) از نام و شمارهٔ مشتری؛ با باز کردن آن، مخاطب در گوشی/روبیکا ذخیره می‌شود."""
+    sale = _invoice_sale(pk)
+    customer = sale.customer
+    phone = "".join(
+        ch for ch in (customer.phone or "") if ch.isdigit() or ch == "+"
+    )
+    if not phone:
+        messages.error(
+            request,
+            "برای این مشتری شماره تلفن ثبت نشده است؛ اول شماره را در مشخصات مشتری وارد کنید.",
+        )
+        return redirect("ledger:sale_invoice", pk=pk)
+    name = (customer.name or "").strip() or f"مشتری {customer.pk}"
+    vcard = "\r\n".join(
+        [
+            "BEGIN:VCARD",
+            "VERSION:3.0",
+            f"FN:{name}",
+            f"N:{name};;;;",
+            f"TEL;TYPE=CELL:{phone}",
+            "END:VCARD",
+            "",
+        ]
+    )
+    return _deliver_file(
+        request,
+        vcard.encode("utf-8"),
+        f"contact-{customer.pk}.vcf",
+        "text/vcard; charset=utf-8",
+    )
+
+
+@require_POST
+def sale_invoice_rubika(request, pk: int):
+    sale = _invoice_sale(pk)
+    shop = AppSettings.load()
+    chat_id = (request.POST.get("chat_id") or "").strip()
+    if chat_id and chat_id != (sale.customer.rubika_chat_id or "").strip():
+        Customer.objects.filter(pk=sale.customer_id).update(rubika_chat_id=chat_id)
+        sale.customer.rubika_chat_id = chat_id
+    try:
+        result = rubika.send_invoice(sale, shop, shop.rubika_token, chat_id)
+    except rubika.RubikaError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(
+            request,
+            f"فاکتور PDF در روبیکا برای {sale.customer.name} ارسال شد "
+            f"({result['bytes']:,} بایت).",
+        )
+    request.session.pop(f"rubika_chats_{pk}", None)
+    return redirect("ledger:sale_invoice", pk=pk)
+
+
+@require_POST
+def sale_invoice_rubika_chats(request, pk: int):
+    """گفتگوهای تازهٔ ربات را می‌گیرد تا کاربر chat_id مشتری را از فهرست انتخاب کند."""
+    get_object_or_404(Sale, pk=pk)
+    shop = AppSettings.load()
+    key = f"rubika_chats_{pk}"
+    try:
+        chats = rubika.recent_chats(shop.rubika_token)
+    except rubika.RubikaError as exc:
+        request.session.pop(key, None)
+        messages.error(request, str(exc))
+    else:
+        request.session[key] = chats
+        if chats:
+            messages.info(
+                request,
+                f"{len(chats)} گفتگوی تازه با ربات پیدا شد؛ چت همین مشتری را انتخاب کنید.",
+            )
+        else:
+            messages.warning(
+                request,
+                "گفتگویی پیدا نشد؛ ابتدا مشتری در روبیکا یک پیام به ربات شما بفرستد و دوباره بزنید.",
+            )
+    return redirect("ledger:sale_invoice", pk=pk)
+
+
+BROADCAST_INTERVAL = 0.4  # فاصلهٔ کوتاه بین پیام‌ها تا روبیکا محدودشان نکند
+BROADCAST_MAX_CONSECUTIVE_FAILURES = 3  # بعد از این تعداد خطای پشت‌سرهم، حلقه متوقف می‌شود
+
+
+def _messenger_channels(shop):
+    """کانال‌های پیام‌رسان به ترتیب جایگزینی، با فرستنده و تست اتصال هر کدام."""
+    return [
+        (
+            "روبیکا",
+            (shop.rubika_token or "").strip(),
+            "rubika_chat_id",
+            rubika.send_text,
+            rubika.check_connection,
+        ),
+        (
+            "تلگرام",
+            (shop.telegram_token or "").strip(),
+            "telegram_chat_id",
+            messengers.send_telegram_text,
+            messengers.check_telegram,
+        ),
+        (
+            "بله",
+            (shop.bale_token or "").strip(),
+            "bale_chat_id",
+            messengers.send_bale_text,
+            messengers.check_bale,
+        ),
+    ]
+
+
+def _broadcast_page(
+    request,
+    shop,
+    form,
+    *,
+    results=None,
+    stopped_reason: str = "",
+    skipped: int = 0,
+    connection_results=None,
+):
+    channels = _messenger_channels(shop)
+    return render(
+        request,
+        "ledger/broadcast.html",
+        {
+            "form": form,
+            "results": results,
+            "stopped_reason": stopped_reason,
+            "skipped": skipped,
+            "connection_results": connection_results,
+            "messengers_ready": any(token for _label, token, *_rest in channels),
+            "recipients_ready": form.fields["customers"].queryset.count(),
+        },
+    )
+
+
+@require_http_methods(["GET", "POST"])
+def broadcast(request):
+    """ارسال متن تبلیغاتی؛ اگر روبیکا در دسترس نباشد، تلگرام و بعد بله."""
+    shop = AppSettings.load()
+    channels = [channel for channel in _messenger_channels(shop) if channel[1]]
+    form = BroadcastForm(request.POST or None)
+    results: list[dict] | None = None
+    stopped_reason = ""
+    skipped = 0
+    no_chat = 0
+    if request.method == "POST" and form.is_valid():
+        if not channels:
+            form.add_error(
+                None,
+                "هیچ توکن پیام‌رسانی تنظیم نشده است؛ دست‌کم توکن ربات روبیکا یا تلگرام را در تنظیمات ذخیره کنید.",
+            )
+        else:
+            text = form.cleaned_data["text"].strip()
+            recipients = list(form.cleaned_data["customers"])
+            results = []
+            unavailable: set[str] = set()
+            consecutive_failures = 0
+            for index, customer in enumerate(recipients):
+                if index:
+                    time.sleep(BROADCAST_INTERVAL)
+                delivered = ""
+                error = ""
+                attempted = False
+                for label, channel_token, field, sender, _check in channels:
+                    if label in unavailable:
+                        continue
+                    chat_id = (getattr(customer, field) or "").strip()
+                    if not chat_id:
+                        continue
+                    attempted = True
+                    try:
+                        sender(channel_token, chat_id, text)
+                    except messengers.MessengerUnreachableError as exc:
+                        # این کانال از کار افتاده؛ بقیهٔ مشتریان با کانال بعدی امتحان می‌شوند.
+                        unavailable.add(label)
+                        error = str(exc)
+                    except messengers.MessengerError as exc:
+                        error = str(exc)
+                    else:
+                        delivered = label
+                        break
+                if delivered:
+                    consecutive_failures = 0
+                    results.append(
+                        {
+                            "customer": customer,
+                            "status": "sent",
+                            "channel": delivered,
+                            "error": "",
+                        }
+                    )
+                    continue
+                if not attempted:
+                    # نبود شناسهٔ چت شکست ارسال نیست و سقف خطای پشت‌سرهم را پر نمی‌کند.
+                    no_chat += 1
+                    results.append(
+                        {
+                            "customer": customer,
+                            "status": "no_chat",
+                            "channel": "",
+                            "error": "",
+                        }
+                    )
+                    continue
+                consecutive_failures += 1
+                results.append(
+                    {
+                        "customer": customer,
+                        "status": "failed",
+                        "channel": "",
+                        "error": error,
+                    }
+                )
+                if len(unavailable) >= len(channels):
+                    stopped_reason = (
+                        "ارتباط با هیچ‌کدام از پیام‌رسان‌ها برقرار نشد؛ "
+                        "ارسال برای بقیهٔ مشتریان متوقف شد."
+                    )
+                    break
+                if consecutive_failures >= BROADCAST_MAX_CONSECUTIVE_FAILURES:
+                    stopped_reason = (
+                        f"{consecutive_failures} ارسال پشت‌سرهم ناموفق بود؛ "
+                        "ادامهٔ ارسال متوقف شد."
+                    )
+                    break
+            sent = sum(1 for row in results if row["status"] == "sent")
+            failed = sum(1 for row in results if row["status"] == "failed")
+            no_chat = sum(1 for row in results if row["status"] == "no_chat")
+            skipped = len(recipients) - len(results)
+            summary = f"پیام برای {sent} مشتری ارسال شد"
+            if failed:
+                summary += f" و {failed} مورد ناموفق بود"
+            if no_chat:
+                summary += f" و {no_chat} مشتری شناسهٔ چت نداشت"
+            if skipped:
+                summary += f"؛ {skipped} مشتری ارسال نشد"
+            audit(
+                "broadcast",
+                "",
+                "send",
+                before={"recipients": [customer.pk for customer in recipients]},
+                after={
+                    "sent": sent,
+                    "failed": failed,
+                    "skipped": skipped,
+                    "no_chat": no_chat,
+                    "stopped": stopped_reason,
+                    "channels": [label for label, *_ in channels],
+                    "text": text[:200],
+                },
+            )
+            if stopped_reason:
+                messages.warning(request, f"{summary}. {stopped_reason}")
+            elif failed:
+                messages.warning(request, summary + ".")
+            else:
+                messages.success(request, summary + ".")
+    return _broadcast_page(
+        request,
+        shop,
+        form,
+        results=results,
+        stopped_reason=stopped_reason,
+        skipped=skipped,
+    )
+
+
+@require_http_methods(["GET", "POST"])
+def broadcast_test(request):
+    """تست اتصال توکن‌های ذخیره‌شده؛ بدون ارسال پیام و بدون نیاز به شناسهٔ چت."""
+    shop = AppSettings.load()
+    connection_results = []
+    for label, token, _field, _sender, check in _messenger_channels(shop):
+        if not token:
+            connection_results.append(
+                {
+                    "label": label,
+                    "status": "missing",
+                    "detail": "توکن تنظیم نشده است؛ در تنظیمات ذخیره کنید.",
+                }
+            )
+            continue
+        try:
+            info = check(token)
+        except messengers.MessengerUnreachableError as exc:
+            connection_results.append(
+                {"label": label, "status": "error", "detail": f"در دسترس نیست — {exc}"}
+            )
+        except messengers.MessengerError as exc:
+            connection_results.append(
+                {"label": label, "status": "error", "detail": str(exc)}
+            )
+        else:
+            name = str((info or {}).get("bot") or "").strip()
+            detail = "در دسترس است"
+            if name:
+                detail += f" (ربات {name})"
+            connection_results.append(
+                {"label": label, "status": "ok", "detail": detail + "."}
+            )
+    return _broadcast_page(
+        request, shop, BroadcastForm(), connection_results=connection_results
     )
 
 
@@ -832,9 +1228,16 @@ def product_delete(request, pk: int):
 
 
 def trash_page(request):
-    purge_expired_trash()
-    entries = TrashEntry.objects.filter(restored_at__isnull=True)
-    return render(request, "ledger/trash.html", {"entries": entries})
+    # پاک‌سازی خودکار فقط با دکمهٔ «پاک کردن سابقه‌های منقضی» انجام می‌شود تا شمارش درست بماند.
+    entries = list(TrashEntry.objects.filter(restored_at__isnull=True))
+    return render(
+        request,
+        "ledger/trash.html",
+        {
+            "entries": entries,
+            "expired_count": sum(1 for entry in entries if entry.is_expired),
+        },
+    )
 
 
 @require_POST
@@ -907,6 +1310,7 @@ def attention(request):
         for item in Installment.objects.select_related("sale__customer")
         .prefetch_related("allocations")
         .exclude(sale__status=Sale.Status.RETURNED)
+        .exclude(sale__installments_owner=Sale.InstallmentOwner.PARTNER)
         if item.is_overdue
     ]
     for item in overdue[:20]:
@@ -984,6 +1388,24 @@ def attention(request):
             }
         )
 
+    for reminder in commission_payout_reminders():
+        if not reminder["ready"]:
+            # یادآوری پورسانت فقط از زمان دریافت (اول ماه بعد) نمایش داده می‌شود.
+            continue
+        items.append(
+            {
+                "kind": "commission_due",
+                "severity": "warn",
+                "title": f"پورسانت {reminder['label']} آماده دریافت است",
+                "detail": (
+                    f"مانده {reminder['amount']:,.0f} — از "
+                    f"{format_jalali(reminder['due_date'])} (اول ماه بعد)"
+                ),
+                "link": reverse("ledger:commission_statement"),
+                "action": "ثبت دریافت پورسانت",
+            }
+        )
+
     counts: dict[str, int] = {}
     for item in items:
         counts[item["kind"]] = counts.get(item["kind"], 0) + 1
@@ -993,6 +1415,85 @@ def attention(request):
         "ledger/attention.html",
         {"items": items, "counts": counts, "today": today},
     )
+
+
+@require_http_methods(["GET", "POST"])
+def trust_account(request):
+    """حساب امانی مشترک: پولی که وارد حساب می‌شود و بعد به چند جا منتقل می‌شود."""
+    account = MoneyAccount.load()
+    form = MoneyMovementForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            movement = record_trust_movement(
+                account,
+                direction=form.cleaned_data["direction"],
+                person=form.cleaned_data.get("person"),
+                person_name=form.cleaned_data.get("person_name", ""),
+                amount=form.cleaned_data["amount"],
+                method=form.cleaned_data["method"],
+                movement_date=form.cleaned_data.get("movement_date"),
+                reference=form.cleaned_data.get("reference", ""),
+                note=form.cleaned_data.get("note", ""),
+                category=form.cleaned_data.get("category") or MoneyMovement.Category.OTHER,
+                needs_review=form.cleaned_data.get("needs_review", False),
+            )
+        except LedgerError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(
+                request,
+                f"ثبت شد: {movement.get_direction_display()} "
+                f"{movement.amount:,.0f} برای {movement.person_label}.",
+            )
+            return redirect("ledger:trust_account")
+    running = Decimal("0.00")
+    rows = []
+    for movement in account.movements.select_related("person").order_by(
+        "movement_date", "pk"
+    ):
+        running += movement.signed_amount
+        movement.balance_after = running
+        rows.append(movement)
+    commission = commission_totals()
+    summary = trust_movement_summary(account)
+    due_commission = money(commission["due_unpaid"])
+    legacy_rows = legacy_commission_rows()
+    legacy_outstanding = commission["legacy_outstanding"]
+    # «مانده حساب» یعنی چیزی که همکار به من بدهکار است: پورسانت سررسیدشدهٔ
+    # پرداخت‌نشده + پورسانت‌های قدیمی/برج پرداخت‌نشده + طلب‌هایی که ثبت کرده‌ام.
+    return render(
+        request,
+        "ledger/trust.html",
+        {
+            "account": account,
+            "form": form,
+            "summary": summary,
+            "commission": commission,
+            "due_commission": due_commission,
+            "legacy_rows": legacy_rows,
+            "legacy_outstanding": legacy_outstanding,
+            "receivable": money(due_commission + legacy_outstanding + summary["owed"]),
+            "payout_reminders": commission_payout_reminders(months_back=36),
+            "movements": list(reversed(rows[-200:])),
+        },
+    )
+
+
+@require_POST
+def trust_movement_delete(request, pk: int):
+    movement = get_object_or_404(
+        MoneyMovement.objects.select_related("account", "person"), pk=pk
+    )
+    if request.POST.get("confirm") != "1":
+        messages.error(request, "حذف حرکت حساب نیاز به تأیید صریح دارد.")
+        return redirect("ledger:trust_account")
+    try:
+        delete_trust_movement(movement)
+    except LedgerError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, "حرکت حساب حذف شد و در تاریخچه ثبت شد.")
+    return redirect("ledger:trust_account")
 
 
 @require_http_methods(["GET", "POST"])
@@ -1110,59 +1611,47 @@ def product_create(request):
 
 
 @require_GET
-def followup_queue(request):
-    days = request.GET.get("days")
-    try:
-        horizon = int(days) if days not in (None, "") else None
-    except (TypeError, ValueError):
-        horizon = None
-    data = build_followup_queue(horizon_days=horizon)
-    selected = request.GET.get("installment")
-    return render(
-        request,
-        "ledger/followup_queue.html",
-        {
-            "queue": data,
-            "calls": data["calls"],
-            "waiting": data["waiting"],
-            "counts": data["counts"],
-            "tab": request.GET.get("tab") or "calls",
-            "selected_installment": selected,
-            "followup_form": InstallmentFollowUpForm(),
-        },
-    )
-
-
-@require_POST
-def followup_create(request, installment_id: int):
-    installment = get_object_or_404(
-        Installment.objects.select_related("sale__customer"), pk=installment_id
-    )
-    form = InstallmentFollowUpForm(request.POST)
-    if form.is_valid():
-        followup = form.save(commit=False)
-        followup.installment = installment
-        followup.followed_at = timezone.now()
-        followup.save()
-        messages.success(
-            request,
-            f"نتیجه پیگیری برای قسط {installment.number} از {installment.sale.customer.name} ثبت شد.",
+def product_suggest(request):
+    """پیشنهاد کالا برای ردیف‌های فاکتور: مدل، قیمت فهرست و آخرین قیمت فروش (قابل ویرایش)."""
+    query = (request.GET.get("q") or "").strip()
+    if len(query) < 2:
+        return JsonResponse({"products": []})
+    products = {
+        product.name: product
+        for product in Product.objects.filter(is_deleted=False).only(
+            "id", "name", "model", "default_price"
         )
-    else:
-        errors = "; ".join(
-            " ".join(value) for value in form.errors.values()
+    }
+    rows = []
+    for name in similar_names(query, products.keys(), limit=6):
+        product = products[name]
+        last_item = (
+            SaleItem.objects.filter(product_name=name)
+            .exclude(sale__status=Sale.Status.RETURNED)
+            .order_by("-created_at")
+            .first()
         )
-        messages.error(request, errors or "ثبت پیگیری کامل نشد؛ دوباره تلاش کنید.")
-    target = request.POST.get("next")
-    if target and target.startswith("/followups"):
-        return redirect(target)
-    return redirect("ledger:followup_queue")
+        rows.append(
+            {
+                "id": product.pk,
+                "name": product.name,
+                "model": product.model,
+                "price": str(product.default_price),
+                "last_price": str(last_item.unit_price) if last_item else "",
+            }
+        )
+    return JsonResponse({"products": rows})
 
 
 @require_GET
 def installment_list(request):
     qs = Installment.objects.select_related("sale__customer").prefetch_related("allocations")
     status_filter = request.GET.get("status", "")
+    owner_filter = request.GET.get("owner", "")
+    if owner_filter in Sale.InstallmentOwner.values:
+        qs = qs.filter(sale__installments_owner=owner_filter)
+    else:
+        owner_filter = ""
     rows = []
     for item in qs:
         status = installment_status(item)
@@ -1173,8 +1662,44 @@ def installment_list(request):
     return render(
         request,
         "ledger/installment_list.html",
-        {"page_obj": page_obj, "rows": page_obj.object_list, "status_filter": status_filter},
+        {
+            "page_obj": page_obj,
+            "rows": page_obj.object_list,
+            "status_filter": status_filter,
+            "owner_filter": owner_filter,
+        },
     )
+
+
+@require_POST
+def sale_installments_owner(request, pk: int):
+    """انتقال اقساط یک فروش به همکار یا برگرداندن آن به خودم."""
+    sale = get_object_or_404(Sale, pk=pk)
+    owner = request.POST.get("owner", "")
+    if owner not in Sale.InstallmentOwner.values:
+        messages.error(request, "مسئول اقساط انتخاب‌شده معتبر نیست.")
+    else:
+        before = sale.installments_owner
+        if before != owner:
+            sale.installments_owner = owner
+            sale.save(update_fields=["installments_owner", "updated_at"])
+            audit(
+                "sale",
+                sale.pk,
+                "update",
+                {"installments_owner": before},
+                {"installments_owner": owner},
+            )
+        messages.success(
+            request,
+            "اقساط و پیش‌پرداخت این فروش بر عهده همکار ثبت شد."
+            if owner == Sale.InstallmentOwner.PARTNER
+            else "اقساط این فروش دوباره بر عهده خودم شد.",
+        )
+    target = request.POST.get("next") or reverse("ledger:installment_list")
+    if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}):
+        target = reverse("ledger:installment_list")
+    return redirect(target)
 
 
 def my_installment_list(request):
@@ -1366,29 +1891,68 @@ def commission_statement(request):
         qs = qs.filter(sale_datetime__date__gte=start)
     if end:
         qs = qs.filter(sale_datetime__date__lte=end)
-    if request.method == "POST":
-        form = CommissionSettlementForm(request.POST)
-        if form.is_valid():
-            settlement = form.save()
-            if settlement.period_year and settlement.period_month:
-                lock, _ = PeriodLock.objects.update_or_create(
-                    year=settlement.period_year,
-                    month=settlement.period_month,
-                    defaults={"active": True, "unlocked_at": None, "unlock_reason": ""},
+    form = CommissionPayoutForm()
+    if request.method == "POST" and request.POST.get("month_year"):
+        month_form = MonthCommissionPayoutForm(request.POST)
+        if month_form.is_valid():
+            data = month_form.cleaned_data
+            try:
+                payout = record_month_commission_payout(
+                    year=data["month_year"],
+                    month=data["month_month"],
+                    amount=data.get("amount"),
+                    full=data.get("full", False),
+                    paid_at=timezone.localdate(),
+                    reference=data.get("reference", ""),
                 )
+            except LedgerError as exc:
+                messages.error(request, str(exc))
+            else:
                 messages.success(
                     request,
-                    f"دریافت پورسانت ثبت شد و دوره {lock.label} قفل شد.",
+                    f"دریافت پورسانت {MONTHS[data['month_month'] - 1]} {data['month_year']} "
+                    f"به مبلغ {payout.amount:,.0f} ثبت شد.",
                 )
+                return redirect("ledger:commission_statement")
+        else:
+            messages.error(
+                request,
+                "برای ثبت پورسانت ماه، مبلغ پرداخت‌شده را وارد کنید یا تیک «پرداخت شد» را بزنید.",
+            )
+    elif request.method == "POST":
+        form = CommissionPayoutForm(request.POST)
+        if form.is_valid():
+            try:
+                payout = record_commission_payout(
+                    amount=form.cleaned_data["amount"],
+                    paid_at=form.cleaned_data["paid_date"],
+                    reference=form.cleaned_data.get("reference", ""),
+                    note=form.cleaned_data.get("note", ""),
+                )
+            except LedgerError as exc:
+                messages.error(request, str(exc))
             else:
-                messages.success(request, "دریافت پورسانت ثبت شد.")
-            return redirect("ledger:commission_statement")
-    else:
-        form = CommissionSettlementForm()
+                messages.success(
+                    request,
+                    f"دریافت پورسانت {payout.amount:,.0f} ثبت و به فروش‌های قدیمی‌تر تخصیص داده شد.",
+                )
+                return redirect("ledger:commission_statement")
     total_commission = sum((sale.commission_amount for sale in qs), Decimal("0.00"))
     total_reversed = sum((sale.commission_reversed for sale in qs), Decimal("0.00"))
     totals = commission_totals()
-    payout_reminders = commission_payout_reminders()
+    # جدول ماه‌به‌ماه شامل ماه‌های تسویه‌شده هم هست تا تیک «پرداخت شد» دیده شود.
+    today_j = to_jalali_date(timezone.localdate())
+    earliest = Sale.objects.order_by("sale_datetime").values_list("sale_datetime", flat=True).first()
+    months_back = 12
+    if earliest and today_j:
+        earliest_j = to_jalali_date(earliest)
+        months_back = max(
+            months_back,
+            (today_j.year - earliest_j.year) * 12 + (today_j.month - earliest_j.month),
+        )
+    payout_reminders = commission_payout_reminders(
+        months_back=min(months_back, 120), include_settled=True
+    )
     locks = {(lock.year, lock.month): lock for lock in PeriodLock.objects.all()}
     today_jalali = to_jalali_date(timezone.localdate())
     months = []
@@ -1412,6 +1976,7 @@ def commission_statement(request):
             "total_reversed": money(total_reversed),
             "net_commission": money(total_commission - total_reversed),
             "totals": totals,
+            "payouts": CommissionPayout.objects.prefetch_related("lines").order_by("-paid_at", "-pk")[:50],
             "settlements": CommissionSettlement.objects.all(),
             "form": form,
             "range_label": _date_label(start, end),
@@ -1434,7 +1999,7 @@ def commission_export(request):
             format_jalali(sale.sale_datetime),
             sale.customer.name,
             sale.product_name,
-            "خودم" if sale.seller_is_self else sale.seller.name,
+            sale.seller.name,
             sale.total_amount,
             sale.commission_rate,
             sale.commission_base_amount,
@@ -1447,7 +2012,7 @@ def commission_export(request):
     ]
     totals = commission_totals()
     rows.append(["", "", "", "", "جمع", "", "", "", totals["earned"], totals["reversed"], totals["net"], ""])
-    rows.append(["", "", "", "", "دریافت‌شده", "", "", "", totals["settled"], "", totals["payable"], "مانده طلب"])
+    rows.append(["", "", "", "", "دریافت‌شده", "", "", "", totals["paid"], "", totals["unpaid"], "مانده طلب"])
     return _export_rows(
         request,
         "commission-statement.csv",
@@ -1584,7 +2149,7 @@ def report_export(request):
             sale.product_name,
             sale.model,
             sale.seller.name,
-            "خودم" if sale.seller_is_self else "دیگران",
+            "فروش خودم" if sale.seller_is_self else "همکار",
             sale.total_amount,
             sale.store_profit_percent,
             sale.commission_rate,
@@ -1644,17 +2209,73 @@ def pos_reconciliation(request):
 @require_http_methods(["GET", "POST"])
 def app_settings(request):
     settings_obj = AppSettings.load()
+    if request.method == "POST" and request.POST.get("action") == "recalc_commissions":
+        result = recalc_all_commissions()
+        messages.success(
+            request,
+            f"پورسانت {result['changed']} فروش بازمحاسبه شد؛ "
+            f"جمع خالص {result['before']:,.0f} → {result['after']:,.0f}.",
+        )
+        return redirect("ledger:settings")
+    # ModelForm هنگام اعتبارسنجی، دادهٔ پاک‌شده را روی instance می‌نویسد؛
+    # پس حالت قبلی باید قبل از is_valid خوانده شود، وگرنه تفاوت دیده نمی‌شود.
+    previous_mode = settings_obj.operating_mode
     form = SettingsForm(request.POST or None, instance=settings_obj)
     if request.method == "POST" and form.is_valid():
-        form.save()
-        messages.success(request, "تنظیمات ذخیره شد.")
-        return redirect("ledger:settings")
+        new_mode = form.cleaned_data.get("operating_mode") or previous_mode
+        mode_changed = new_mode != previous_mode
+        if mode_changed and request.POST.get("confirm_mode_change") != "1":
+            form.add_error(
+                None,
+                "تغییر حالت کاری (مالک فروشگاه ↔ فروشنده) نیاز به تیک تأیید دارد؛ "
+                "با تغییر حالت هیچ داده‌ای حذف یا تبدیل نمی‌شود و سوابق قبلی حالت خودشان را نگه می‌دارند.",
+            )
+        else:
+            if mode_changed:
+                from .backup import create_backup
+
+                try:
+                    create_backup("manual")
+                except LedgerError:
+                    # اگر ساخت پشتیبان ممکن نبود، تغییر حالت متوقف نمی‌شود؛
+                    # اما در تاریخچه ثبت می‌شود که پشتیبان ساخته نشده است.
+                    messages.warning(
+                        request,
+                        "پشتیبان ایمنی ساخته نشد؛ لطفاً از صفحهٔ پشتیبان‌گیری یک نسخه بگیرید.",
+                    )
+                audit(
+                    "settings",
+                    1,
+                    "operating_mode_change",
+                    {"mode": previous_mode},
+                    {"mode": new_mode},
+                    source=AuditLog.Source.MANUAL,
+                    actor="کاربر محلی",
+                )
+            form.save()
+            messages.success(
+                request,
+                "تنظیمات ذخیره شد."
+                + (" حالت کاری تغییر کرد و پشتیبان ایمنی ساخته شد." if mode_changed else ""),
+            )
+            return redirect("ledger:settings")
+    sellers = list(Seller.objects.all())
     return render(
         request,
         "ledger/settings.html",
         {
             "form": form,
-            "sellers": Seller.objects.all(),
+            "sellers": sellers,
+            "seller_rows": [
+                {
+                    "seller": seller,
+                    # هر فروشنده دو نرخ دارد: روزهای عادی و (برای خودم) جمعه.
+                    "rate": commission_rate(settings_obj, False),
+                    "friday_rate": self_friday_rate(settings_obj) if seller.is_self else None,
+                    "self_seller": seller.is_self,
+                }
+                for seller in sellers
+            ],
             "pos_devices": PosDevice.objects.all(),
             "settings_obj": settings_obj,
         },
@@ -2014,9 +2635,112 @@ def import_delete(request, pk: int):
     return redirect("ledger:import_list")
 
 
+_QUICK_KINDS = {"sale", "payment", "customer", "cheque"}
+
+
+def _quick_money(value_text, currency, settings) -> tuple[str, str]:
+    """خواندن مبلغ متن آزاد و تبدیل آن به واحد پول تنظیمات."""
+    value, parsed_currency, reason = parse_amount_text(value_text)
+    if value is None:
+        return "", reason
+    converted = _convert_preview_amount(value, parsed_currency or currency, settings.currency)
+    return (str(converted) if converted is not None else ""), reason
+
+
+def _quick_open_sale(customer, amount) -> tuple[object | None, int]:
+    """اگر مشتری فقط یک فروش باز با مانده کافی داشته باشد، همان را برمی‌گرداند."""
+    if customer is None:
+        return None, 0
+    open_sales = [
+        sale
+        for sale in Sale.objects.filter(customer=customer).exclude(status=Sale.Status.RETURNED)
+        if sale.remaining_amount > 0
+    ]
+    if amount:
+        candidates = [
+            sale for sale in open_sales if sale.remaining_amount + Decimal("0.01") >= amount
+        ]
+    else:
+        candidates = open_sales
+    if len(candidates) == 1:
+        return candidates[0], 1
+    return None, len(candidates)
+
+
+def _quick_other_preview(kind: str, data: dict, settings, parsed_date) -> dict:
+    """پیش‌نمایش برای متن‌هایی که فروش نیستند: پرداخت، مشتری جدید یا چک."""
+    amount_text = (
+        data.get("amount_text")
+        or data.get("total_amount_text")
+        or data.get("payment_amount_text")
+        or ""
+    )
+    amount, amount_reason = _quick_money(amount_text, data.get("currency"), settings)
+    due_text = ""
+    if kind == "cheque":
+        due = parse_jalali_date(data.get("due_date_text")) or parsed_date
+        due_text = format_jalali(due)
+    preview = {
+        "kind": kind,
+        "customer_name": (data.get("customer_name") or "").strip(),
+        "customer_phone": (data.get("customer_phone") or "").strip(),
+        "address": (data.get("address") or "").strip(),
+        "amount_text": amount_text,
+        "amount": amount,
+        "payment_method": data.get("payment_method") or "cash",
+        "pos_name": data.get("pos_name") or "",
+        "date_text": format_jalali(parsed_date),
+        "time_text": data.get("time_text", ""),
+        "cheque_number": (data.get("cheque_number") or "").strip(),
+        "bank_name": (data.get("bank_name") or "").strip(),
+        "due_date_text": due_text,
+        "notes": data.get("notes", ""),
+        "confidence": str(data.get("confidence", "")),
+        "warnings": [],
+        "raw": data,
+    }
+    if kind in {"payment", "cheque"} and not amount:
+        preview["warnings"].append(
+            "مبلغ خوانده نشد؛ آن را روشن‌تر بنویسید (مثلاً «۲ میلیون تومان»)."
+        )
+    if kind == "cheque" and not preview["cheque_number"]:
+        preview["warnings"].append("شماره چک خوانده نشد؛ برای ثبت چک لازم است.")
+    customer = (
+        Customer.objects.filter(name__iexact=preview["customer_name"], is_deleted=False).first()
+        if preview["customer_name"]
+        else None
+    )
+    linked_sale, candidate_count = _quick_open_sale(
+        customer, Decimal(amount) if amount else None
+    )
+    preview["linked_sale_id"] = linked_sale.pk if linked_sale else None
+    preview["linked_sale_label"] = (
+        f"فروش #{linked_sale.pk} — {linked_sale.product_name} — مانده {linked_sale.remaining_amount}"
+        if linked_sale
+        else ""
+    )
+    preview["open_sale_count"] = candidate_count
+    if candidate_count > 1:
+        preview["warnings"].append(
+            "این مشتری چند فروش باز دارد؛ پرداخت بدون اتصال به فروش ثبت می‌شود و "
+            "بعداً می‌توانید از صفحه پرداخت‌ها آن را به فروش دلخواه وصل کنید."
+        )
+    if kind in {"payment", "cheque"} and not preview["customer_name"]:
+        preview["warnings"].append(
+            "نام مشتری خوانده نشد؛ نام مشتری را در متن بنویسید. بدون نام مشتری "
+            "پرداخت یا چک ثبت نمی‌شود."
+        )
+    if amount_reason:
+        preview["warnings"].append(amount_reason)
+    return preview
+
+
 def _quick_preview(profile, text: str) -> dict:
     data = ai.parse_quick_entry(profile, text)
     settings = AppSettings.load()
+    kind = str(data.get("kind") or "sale").strip().lower()
+    if kind not in _QUICK_KINDS:
+        kind = "sale"
     total, currency, total_reason = parse_amount_text(data.get("total_amount_text"))
     total = total if total is not None else parse_amount_text(data.get("total_amount"))[0]
     payment, payment_currency, payment_reason = parse_amount_text(
@@ -2027,6 +2751,8 @@ def _quick_preview(profile, text: str) -> dict:
         payment = None
         payment_reason = "واحد مبلغ پرداخت با مبلغ کل یکسان نیست؛ نیازمند بررسی"
     parsed_date = parse_jalali_date(data.get("date_text")) or timezone.localdate()
+    if kind != "sale":
+        return _quick_other_preview(kind, data, settings, parsed_date)
     preview_items = []
     item_warnings = []
     raw_items = data.get("items") if isinstance(data.get("items"), list) else []
@@ -2075,6 +2801,7 @@ def _quick_preview(profile, text: str) -> dict:
         elif abs(total - item_total) > Decimal("1000"):
             item_warnings.append("جمع ردیف‌ها با مبلغ کل خوانده‌شده اختلاف دارد؛ بررسی کنید.")
     preview = {
+        "kind": "sale",
         "customer_name": data.get("customer_name", ""),
         "seller_name": data.get("seller_name", ""),
         "is_self": bool(data.get("is_self")),
@@ -2118,6 +2845,11 @@ def quick_entry(request):
     preview = request.session.get("quick_preview")
     if request.method == "POST" and request.POST.get("action") == "confirm" and preview:
         try:
+            kind = (preview.get("kind") or "sale").lower()
+            if kind == "customer":
+                return _confirm_quick_customer(request, preview)
+            if kind in {"payment", "cheque"}:
+                return _confirm_quick_money(request, preview)
             customer = Customer.objects.filter(name__iexact=preview["customer_name"]).first()
             if not customer:
                 customer = Customer.objects.create(name=preview["customer_name"] or "مشتری ثبت سریع")
@@ -2127,7 +2859,7 @@ def quick_entry(request):
             if not seller:
                 seller = (
                     Seller.objects.filter(is_self=True, active=True).first()
-                    or Seller.objects.create(name="خودم", is_self=True)
+                    or Seller.objects.create(name=DEFAULT_OWNER_SELLER, is_self=True)
                 )
             total = Decimal(preview.get("total_amount") or "0")
             down_payment = Decimal(preview.get("payment_amount") or "0")
@@ -2212,6 +2944,116 @@ def quick_entry(request):
         "ledger/quick_entry.html",
         {"form": form, "preview": preview, "profile": profile},
     )
+
+
+def _quick_customer(preview: dict) -> Customer:
+    """مشتری موجود را پیدا می‌کند یا در صورت نبود می‌سازد؛ بدون نام مشتری ثبت انجام نمی‌شود."""
+    name = (preview.get("customer_name") or "").strip()
+    if not name:
+        raise LedgerError(
+            "نام مشتری در متن مشخص نیست؛ نام مشتری را در متن بنویسید و دوباره پیش‌نمایش بگیرید."
+        )
+    customer = Customer.objects.filter(name__iexact=name, is_deleted=False).first()
+    phone = (preview.get("customer_phone") or "").strip()
+    if customer is None:
+        return Customer.objects.create(
+            name=name,
+            phone=phone,
+            address=(preview.get("address") or "").strip(),
+            note=(preview.get("notes") or "").strip(),
+        )
+    if phone and not customer.phone:
+        customer.phone = phone
+        customer.save(update_fields=["phone", "updated_at"])
+    return customer
+
+
+def _quick_moment(preview: dict):
+    day = parse_jalali_date(preview.get("date_text")) or timezone.localdate()
+    return timezone.make_aware(datetime.combine(day, parse_time(preview.get("time_text"))))
+
+
+def _confirm_quick_customer(request, preview: dict):
+    name = (preview.get("customer_name") or "").strip()
+    if not name:
+        raise LedgerError("نام مشتری در متن مشخص نیست.")
+    existing = Customer.objects.filter(name__iexact=name, is_deleted=False).first()
+    if existing is not None:
+        raise LedgerError(f"مشتری «{existing.name}» از قبل ثبت شده است؛ نیازی به ثبت دوباره نیست.")
+    customer = Customer.objects.create(
+        name=name,
+        phone=(preview.get("customer_phone") or "").strip(),
+        address=(preview.get("address") or "").strip(),
+        note=(preview.get("notes") or "").strip(),
+    )
+    request.session.pop("quick_preview", None)
+    request.session.pop("quick_text", None)
+    messages.success(request, "مشتری جدید پس از تأیید شما ثبت شد.")
+    return redirect("ledger:customer_detail", pk=customer.pk)
+
+
+def _confirm_quick_money(request, preview: dict):
+    """ثبت پرداخت/دریافت یا چک دریافتی از روی پیش‌نمایش تأییدشده."""
+    kind = preview.get("kind")
+    amount = Decimal(preview.get("amount") or "0")
+    if amount <= 0:
+        raise LedgerError("مبلغ در متن مشخص نیست؛ ابتدا مبلغ را روشن بنویسید.")
+    customer = _quick_customer(preview)
+    sale = None
+    if preview.get("linked_sale_id"):
+        sale = (
+            Sale.objects.filter(pk=preview["linked_sale_id"], customer=customer)
+            .exclude(status=Sale.Status.RETURNED)
+            .first()
+        )
+    method = (
+        preview.get("payment_method")
+        if preview.get("payment_method") in Payment.Method.values
+        else Payment.Method.CASH
+    )
+    pos = PosDevice.objects.filter(
+        name__iexact=preview.get("pos_name") or "", active=True
+    ).first()
+    note = (preview.get("notes") or "").strip() + " | ثبت سریع متنی با تأیید کاربر"
+    if kind == "cheque":
+        number = (preview.get("cheque_number") or "").strip()
+        if not number:
+            raise LedgerError("شماره چک در متن مشخص نیست؛ آن را در متن بنویسید.")
+        due_date = parse_jalali_date(preview.get("due_date_text")) or timezone.localdate()
+        create_cheque(
+            {
+                "customer": customer,
+                "sale": sale,
+                "amount": amount,
+                "number": number,
+                "bank_name": (preview.get("bank_name") or "").strip(),
+                "due_date": due_date,
+                "pos": pos,
+                "pos_name": preview.get("pos_name", ""),
+                "note": note,
+            }
+        )
+        request.session.pop("quick_preview", None)
+        request.session.pop("quick_text", None)
+        messages.success(request, "چک دریافتی پس از تأیید شما ثبت شد.")
+        return redirect("ledger:cheque_list")
+    create_payment(
+        {
+            "customer": customer,
+            "sale": sale,
+            "amount": amount,
+            "paid_at": _quick_moment(preview),
+            "method": method,
+            "pos": pos,
+            "pos_name": preview.get("pos_name", ""),
+            "note": note,
+        },
+        confirm_overpay=True,
+    )
+    request.session.pop("quick_preview", None)
+    request.session.pop("quick_text", None)
+    messages.success(request, "پرداخت/دریافت پس از تأیید شما ثبت شد.")
+    return redirect("ledger:payment_list")
 
 
 @require_POST

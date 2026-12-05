@@ -1,0 +1,30 @@
+{% load static %}
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>پیش‌فاکتور #{{ sale.pk }}</title>
+  <link rel="stylesheet" href="{% static 'css/invoice.css' %}">
+</head>
+<body>
+  <div class="toolbar">
+    <button type="button" onclick="window.print()">چاپ پیش‌فاکتور</button>
+    <a class="toolbar-link" href="{% url 'ledger:sale_invoice' sale.pk %}">فاکتور فروش</a>
+    <a class="toolbar-link" href="{% url 'ledger:sale_detail' sale.pk %}">بازگشت به فروش</a>
+    <span>پیش‌فاکتور P-{{ sale.pk }} — {{ sale.customer.name }}</span>
+  </div>
+
+  <main class="sheet proforma">
+    {% include "ledger/_invoice_copy.html" with filled=True proforma=True %}
+  </main>
+
+  {% if auto_print %}
+  <script>
+    window.addEventListener("load", function () {
+      setTimeout(function () { window.print(); }, 500);
+    });
+  </script>
+  {% endif %}
+</body>
+</html>

@@ -55,6 +55,9 @@ from .services import (
     cheque_totals,
     commission_rate,
     commission_totals,
+    recalc_all_commissions,
+    record_commission_payout,
+    update_sale,
     convert_currency,
     create_cheque,
     create_my_installments,
@@ -79,6 +82,15 @@ from .textnorm import name_key, similar_names
 from .warnings import payment_warnings, sale_warnings
 
 
+def _friday_at(hour: int = 12):
+    """یک تاریخ ثابت (نزدیک‌ترین جمعه) برای تست‌هایی که به روز هفته کاری ندارند."""
+    now = timezone.now()
+    if timezone.is_aware(now):
+        now = timezone.localtime(now)
+    day = now + timedelta(days=(4 - now.weekday()) % 7)
+    return day.replace(hour=hour, minute=0, second=0, microsecond=0)
+
+
 class LedgerTestCase(TestCase):
     def setUp(self):
         self.settings_obj = AppSettings.load()
@@ -90,7 +102,7 @@ class LedgerTestCase(TestCase):
         self.settings_obj.save()
         self.customer = Customer.objects.create(name="خانم احمدی", phone="09120000000")
         self.other_customer = Customer.objects.create(name="آقای رضایی")
-        self.self_seller = Seller.objects.create(name="خودم", is_self=True)
+        self.self_seller = Seller.objects.create(name="جمعه", is_self=True)
         self.other_seller = Seller.objects.create(name="همکار رضا", is_self=False)
         self.pos = PosDevice.objects.create(name="پوز ملت")
 
@@ -134,10 +146,10 @@ class LedgerTestCase(TestCase):
 class CommissionDefaultSettingsTests(TestCase):
     def setUp(self):
         self.customer = Customer.objects.create(name="خانم احمدی")
-        self.self_seller = Seller.objects.create(name="خودم", is_self=True)
-        self.other_seller = Seller.objects.create(name="همکار رضا", is_self=False)
+        self.self_seller = Seller.objects.create(name="جمعه", is_self=True)
+        self.other_seller = Seller.objects.create(name="همکار", is_self=False)
 
-    def make_default_sale(self, seller):
+    def make_default_sale(self, seller, when=None):
         return create_sale(
             {
                 "customer": self.customer,
@@ -145,7 +157,7 @@ class CommissionDefaultSettingsTests(TestCase):
                 "product_name": "یخچال",
                 "total_amount": Decimal("10000000"),
                 "store_profit_percent": Decimal("12"),
-                "sale_datetime": timezone.now(),
+                "sale_datetime": when or timezone.now(),
                 "payment_type": Sale.PaymentType.CASH,
                 "status": Sale.Status.ACTIVE,
                 "down_payment": Decimal("0"),
@@ -153,29 +165,50 @@ class CommissionDefaultSettingsTests(TestCase):
             }
         )
 
-    def test_defaults_are_flat_three_percent_for_my_sales(self):
+    def test_defaults_follow_seller_not_weekday(self):
         settings_obj = AppSettings.load()
         self.assertEqual(settings_obj.commission_normal, Decimal("1.00"))
         self.assertEqual(settings_obj.commission_self, Decimal("3.00"))
-        self.assertEqual(settings_obj.commission_mode, AppSettings.CommissionMode.REPLACE)
-        self.assertEqual(commission_rate(settings_obj, False), Decimal("1.00"))
-        self.assertEqual(commission_rate(settings_obj, True), Decimal("3.00"))
+        self.assertEqual(settings_obj.operating_mode, AppSettings.OperatingMode.SELLER)
+        friday = _friday_at()
+        normal_day = friday - timedelta(days=1)
+        # نرخ فقط به فروشنده بستگی دارد: خودم ۳٪ هر روز، همکار ۱٪ هر روز.
+        self.assertEqual(commission_rate(settings_obj, True, friday), Decimal("3.00"))
+        self.assertEqual(commission_rate(settings_obj, True, normal_day), Decimal("3.00"))
+        self.assertEqual(commission_rate(settings_obj, False, friday), Decimal("1.00"))
+        self.assertEqual(commission_rate(settings_obj, False, normal_day), Decimal("1.00"))
 
-    def test_default_sales_pay_three_percent_for_self_and_one_for_other(self):
-        own = self.make_default_sale(self.self_seller)
+    def test_default_sales_follow_seller_only(self):
+        friday = _friday_at()
+        own = self.make_default_sale(self.self_seller, when=friday)
         self.assertEqual(own.commission_rate, Decimal("3.00"))
         self.assertEqual(own.commission_amount, Decimal("300000.00"))
-        other = self.make_default_sale(self.other_seller)
+        own_weekday = self.make_default_sale(self.self_seller, when=friday - timedelta(days=1))
+        self.assertEqual(own_weekday.commission_rate, Decimal("3.00"))
+        self.assertEqual(own_weekday.commission_amount, Decimal("300000.00"))
+        other = self.make_default_sale(self.other_seller, when=friday)
         self.assertEqual(other.commission_rate, Decimal("1.00"))
         self.assertEqual(other.commission_amount, Decimal("100000.00"))
 
 
 class CommissionTests(LedgerTestCase):
-    def test_self_sale_default_is_3_percent(self):
-        sale = self.make_sale("10000000")
+    def test_self_sale_is_3_percent(self):
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
         self.assertEqual(sale.commission_rate, Decimal("3.00"))
         self.assertEqual(sale.commission_amount, Decimal("300000.00"))
         self.assertEqual(sale.commission_base_amount, Decimal("10000000.00"))
+
+    def test_self_sale_on_other_weekdays_is_3_percent(self):
+        sale = self.make_sale("10000000", sale_datetime=_friday_at() - timedelta(days=1))
+        self.assertEqual(sale.commission_rate, Decimal("3.00"))
+        self.assertEqual(sale.commission_amount, Decimal("300000.00"))
+
+    def test_other_seller_on_friday_is_still_1_percent(self):
+        sale = self.make_sale(
+            "80000000", seller=self.other_seller, sale_datetime=_friday_at()
+        )
+        self.assertEqual(sale.commission_rate, Decimal("1.00"))
+        self.assertEqual(sale.commission_amount, Decimal("800000.00"))
 
     def test_other_sale_is_1_percent(self):
         sale = self.make_sale("10000000", seller=self.other_seller)
@@ -183,18 +216,19 @@ class CommissionTests(LedgerTestCase):
         self.assertEqual(sale.commission_rate, Decimal("1.00"))
         self.assertEqual(sale.commission_amount, Decimal("100000.00"))
 
-    def test_sum_mode_self_sale_is_4_percent(self):
+    def test_custom_friday_rate_is_used(self):
         settings_obj = AppSettings.load()
-        settings_obj.commission_mode = AppSettings.CommissionMode.SUM
+        settings_obj.commission_normal = Decimal("1.00")
+        settings_obj.commission_self = Decimal("5.00")
         settings_obj.save()
-        sale = self.make_sale("10000000")
-        self.assertEqual(sale.commission_rate, Decimal("4.00"))
-        self.assertEqual(sale.commission_amount, Decimal("400000.00"))
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
+        self.assertEqual(sale.commission_rate, Decimal("5.00"))
+        self.assertEqual(sale.commission_amount, Decimal("500000.00"))
         other = self.make_sale("10000000", seller=self.other_seller)
         self.assertEqual(other.commission_rate, Decimal("1.00"))
 
     def test_rate_is_snapshotted_on_sale(self):
-        sale = self.make_sale("10000000")
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
         settings_obj = AppSettings.load()
         settings_obj.commission_mode = AppSettings.CommissionMode.SUM
         settings_obj.commission_normal = Decimal("2.00")
@@ -203,11 +237,36 @@ class CommissionTests(LedgerTestCase):
         sale.refresh_from_db()
         self.assertEqual(sale.commission_rate, Decimal("3.00"))
         self.assertEqual(sale.commission_amount, Decimal("300000.00"))
-        new_sale = self.make_sale("10000000")
-        self.assertEqual(new_sale.commission_rate, Decimal("7.00"))
+        new_sale = self.make_sale("10000000", sale_datetime=_friday_at())
+        self.assertEqual(new_sale.commission_rate, Decimal("5.00"))
+
+    def test_settings_recalc_button_updates_old_sales(self):
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
+        Sale.objects.filter(pk=sale.pk).update(
+            commission_rate=Decimal("1.00"),
+            commission_amount=Decimal("100000.00"),
+        )
+        response = self.client.post("/settings/", {"action": "recalc_commissions"})
+        self.assertEqual(response.status_code, 302)
+        sale.refresh_from_db()
+        self.assertEqual(sale.commission_rate, Decimal("3.00"))
+        self.assertEqual(sale.commission_amount, Decimal("300000.00"))
+
+    def test_recalc_all_commissions_fixes_old_snapshots(self):
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
+        # فروش قدیمی که با قاعدهٔ قبلی اشتباه ۱٪ ثبت شده بود.
+        Sale.objects.filter(pk=sale.pk).update(
+            commission_rate=Decimal("1.00"),
+            commission_amount=Decimal("100000.00"),
+        )
+        result = recalc_all_commissions()
+        sale.refresh_from_db()
+        self.assertEqual(sale.commission_rate, Decimal("3.00"))
+        self.assertEqual(sale.commission_amount, Decimal("300000.00"))
+        self.assertGreaterEqual(result["changed"], 1)
 
     def test_return_reverses_commission(self):
-        sale = self.make_sale("10000000")
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
         change_sale_status(sale, Sale.Status.RETURNED)
         sale.refresh_from_db()
         self.assertEqual(sale.status, Sale.Status.RETURNED)
@@ -220,18 +279,80 @@ class CommissionTests(LedgerTestCase):
         self.assertEqual(totals["net"], Decimal("0.00"))
         self.assertEqual(totals["payable"], Decimal("0.00"))
 
-    def test_settlement_reduces_payable(self):
-        self.make_sale("10000000")
-        CommissionSettlement.objects.create(amount=Decimal("120000"), note="دریافت آزمایشی")
+    def test_payout_document_reduces_payable_and_tracks_sale(self):
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
+        record_commission_payout(
+            amount=Decimal("120000"), paid_at=timezone.localdate(), note="دریافت آزمایشی"
+        )
+        sale.refresh_from_db()
         totals = commission_totals()
-        self.assertEqual(totals["settled"], Decimal("120000.00"))
+        self.assertEqual(totals["paid"], Decimal("120000.00"))
+        self.assertEqual(totals["unpaid"], Decimal("180000.00"))
         self.assertEqual(totals["payable"], Decimal("180000.00"))
+        self.assertEqual(sale.commission_paid_amount, Decimal("120000.00"))
+        self.assertEqual(sale.commission_remaining_amount, Decimal("180000.00"))
+        self.assertEqual(sale.commission_status, "partial")
+
+    def test_legacy_settlement_is_not_deducted_from_sale_commission(self):
+        self.make_sale("10000000", sale_datetime=_friday_at())
+        CommissionSettlement.objects.create(
+            amount=Decimal("5000000"), title="پورسانت برج", note="پورسانت برج"
+        )
+        totals = commission_totals()
+        # پورسانت برج تا وقتی دریافتی ثبت نشود، طلب پرداخت‌نشده است و از
+        # پورسانت فروش‌ها کم نمی‌شود.
+        self.assertEqual(totals["legacy_received"], Decimal("0.00"))
+        self.assertEqual(totals["legacy_outstanding"], Decimal("5000000.00"))
+        self.assertEqual(totals["unpaid"], Decimal("300000.00"))
+        self.assertEqual(totals["paid"], Decimal("0.00"))
+
+    def _edit(self, sale, **changes):
+        data = {
+            "customer": sale.customer,
+            "seller": sale.seller,
+            "product_name": sale.product_name,
+            "total_amount": sale.total_amount,
+            "store_profit_percent": Decimal("12"),
+            "sale_datetime": sale.sale_datetime,
+            "payment_type": Sale.PaymentType.CASH,
+            "status": Sale.Status.ACTIVE,
+            "down_payment": Decimal("0"),
+            "installment_count": 0,
+        }
+        data.update(changes)
+        return update_sale(sale, data)
+
+    def test_changing_seller_to_partner_recalculates_rate(self):
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
+        self.assertEqual(sale.commission_rate, Decimal("3.00"))
+        self._edit(sale, seller=self.other_seller)
+        sale.refresh_from_db()
+        self.assertFalse(sale.seller_is_self)
+        self.assertEqual(sale.commission_rate, Decimal("1.00"))
+        self.assertEqual(sale.commission_amount, Decimal("100000.00"))
+
+    def test_edit_keeps_self_rate_on_any_weekday(self):
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
+        self.assertEqual(sale.commission_rate, Decimal("3.00"))
+        self._edit(sale, sale_datetime=_friday_at() - timedelta(days=1))
+        sale.refresh_from_db()
+        self.assertEqual(sale.commission_rate, Decimal("3.00"))
+        self.assertEqual(sale.commission_amount, Decimal("300000.00"))
+        self._edit(sale, sale_datetime=_friday_at())
+        sale.refresh_from_db()
+        self.assertEqual(sale.commission_rate, Decimal("3.00"))
+        self.assertEqual(sale.commission_amount, Decimal("300000.00"))
+
+    def test_payout_cannot_exceed_unpaid_commission(self):
+        self.make_sale("10000000", sale_datetime=_friday_at())
+        with self.assertRaises(LedgerError):
+            record_commission_payout(amount=Decimal("400000"), paid_at=timezone.localdate())
 
     def test_collected_base_recalculates_on_payment(self):
         settings_obj = AppSettings.load()
         settings_obj.commission_base = AppSettings.CommissionBase.COLLECTED
         settings_obj.save()
-        sale = self.make_sale("10000000")
+        sale = self.make_sale("10000000", sale_datetime=_friday_at())
         self.assertEqual(sale.commission_amount, Decimal("0.00"))
         self.make_payment("5000000", sale=sale)
         sale.refresh_from_db()
@@ -559,7 +680,7 @@ class AiImportTests(LedgerTestCase):
         self.assertIsNotNone(sale)
         self.assertEqual(sale.total_amount, Decimal("28000000.00"))
         self.assertEqual(sale.source_import_page_id, self.page.pk)
-        self.assertEqual(sale.seller.name, "خودم")
+        self.assertEqual(sale.seller.name, "جمعه")
         self.assertTrue(
             AuditLog.objects.filter(entity="sale", source=AuditLog.Source.AI_IMPORT).exists()
         )
@@ -1057,3 +1178,240 @@ class DayCloseTests(LedgerTestCase):
         self.assertEqual(close.total_reported, Decimal("3500000.00"))
         self.assertEqual(close.difference, Decimal("-500000.00"))
         self.assertEqual(DayClose.objects.count(), 1)
+
+
+class QuickEntryKindsTests(LedgerTestCase):
+    """ثبت سریع متن آزاد: AI نوع رکورد را تشخیص می‌دهد و فقط بعد از تأیید ذخیره می‌شود."""
+
+    def setUp(self):
+        super().setUp()
+        AiProfile.objects.create(
+            name="پروفایل تست",
+            base_url="https://example.invalid/v1",
+            api_key="sk-test",
+            model="gpt-4o-mini",
+            vision_model="gpt-4o-mini",
+        )
+
+    def preview(self, payload):
+        with patch("ledger.views.ai.parse_quick_entry", return_value=payload):
+            return self.client.post("/quick-entry/", {"text": "متن آزمایشی"})
+
+    def test_payment_text_saves_only_after_confirm(self):
+        response = self.preview(
+            {
+                "kind": "payment",
+                "customer_name": "خانم احمدی",
+                "amount_text": "۲ میلیون تومان",
+                "payment_method": "pos",
+                "pos_name": "پوز ملت",
+                "time_text": "17:30",
+            }
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "پرداخت / دریافت")
+        self.assertEqual(Payment.objects.count(), 0)
+
+        response = self.client.post("/quick-entry/", {"action": "confirm"})
+        self.assertEqual(response.status_code, 302)
+        payment = Payment.objects.get()
+        self.assertEqual(payment.amount, Decimal("2000000.00"))
+        self.assertEqual(payment.method, Payment.Method.POS)
+        self.assertEqual(payment.customer, self.customer)
+        self.assertIsNone(payment.sale)
+
+    def test_cheque_text_creates_received_cheque(self):
+        response = self.preview(
+            {
+                "kind": "cheque",
+                "customer_name": "خانم احمدی",
+                "amount_text": "۵ میلیون تومان",
+                "cheque_number": "123456",
+                "bank_name": "ملت",
+                "due_date_text": "۱۴۰۵/۰۹/۱۵",
+            }
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Cheque.objects.count(), 0)
+
+        response = self.client.post("/quick-entry/", {"action": "confirm"})
+        self.assertEqual(response.status_code, 302)
+        cheque = Cheque.objects.get()
+        self.assertEqual(cheque.amount, Decimal("5000000.00"))
+        self.assertEqual(cheque.number, "123456")
+        self.assertEqual(cheque.bank_name, "ملت")
+        self.assertEqual(cheque.due_date, parse_jalali_date("۱۴۰۵/۰۹/۱۵"))
+        self.assertEqual(cheque.status, Cheque.Status.RECEIVED)
+
+    def test_customer_text_creates_new_customer(self):
+        self.preview(
+            {
+                "kind": "customer",
+                "customer_name": "آقای سلطانی",
+                "customer_phone": "09121234567",
+                "address": "تهران",
+            }
+        )
+        self.assertFalse(Customer.objects.filter(name="آقای سلطانی").exists())
+
+        response = self.client.post("/quick-entry/", {"action": "confirm"})
+        self.assertEqual(response.status_code, 302)
+        customer = Customer.objects.get(name="آقای سلطانی")
+        self.assertEqual(customer.phone, "09121234567")
+        self.assertEqual(customer.address, "تهران")
+
+    def test_payment_without_customer_name_is_not_saved(self):
+        response = self.preview(
+            {
+                "kind": "payment",
+                "amount_text": "۲ میلیون تومان",
+                "payment_method": "cash",
+            }
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "نام مشتری را در متن بنویسید")
+        self.assertContains(response, "بدون نام مشتری")
+        self.assertEqual(Payment.objects.count(), 0)
+
+        response = self.client.post("/quick-entry/", {"action": "confirm"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "نام مشتری در متن مشخص نیست")
+        self.assertEqual(Payment.objects.count(), 0)
+        self.assertFalse(Customer.objects.filter(name="مشتری ثبت سریع").exists())
+
+    def test_cheque_without_customer_name_is_not_saved(self):
+        self.preview(
+            {
+                "kind": "cheque",
+                "amount_text": "۵ میلیون تومان",
+                "cheque_number": "987654",
+                "due_date_text": "۱۴۰۵/۰۹/۱۵",
+            }
+        )
+        response = self.client.post("/quick-entry/", {"action": "confirm"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "نام مشتری در متن مشخص نیست")
+        self.assertEqual(Cheque.objects.count(), 0)
+        self.assertFalse(Customer.objects.filter(name="مشتری ثبت سریع").exists())
+
+    def test_timeout_keeps_typed_text_and_shows_message(self):
+        text = "۲ میلیون تومان از خانم احمدی گرفتم"
+        with patch(
+            "ledger.views.ai.parse_quick_entry",
+            side_effect=ai.AITimeout(
+                "پاسخ هوش مصنوعی در زمان مقرر نرسید (Timeout) حتی پس از تلاش دوباره."
+            ),
+        ):
+            response = self.client.post("/quick-entry/", {"text": text})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, text)
+        self.assertContains(response, "Timeout")
+        self.assertIsNone(response.context["preview"])
+        self.assertNotIn("quick_preview", self.client.session)
+
+    def test_payment_links_single_open_sale(self):
+        sale = self.make_sale("10000000")
+        response = self.preview(
+            {
+                "kind": "payment",
+                "customer_name": "خانم احمدی",
+                "amount_text": "۲ میلیون تومان",
+                "payment_method": "cash",
+            }
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["preview"]["linked_sale_id"], sale.pk)
+        self.assertContains(response, f"فروش #{sale.pk}")
+
+        response = self.client.post("/quick-entry/", {"action": "confirm"})
+        self.assertEqual(response.status_code, 302)
+        payment = Payment.objects.get()
+        self.assertEqual(payment.sale_id, sale.pk)
+
+    def test_payment_with_several_open_sales_is_left_unlinked(self):
+        self.make_sale("10000000")
+        self.make_sale("5000000")
+        response = self.preview(
+            {
+                "kind": "payment",
+                "customer_name": "خانم احمدی",
+                "amount_text": "۲ میلیون تومان",
+                "payment_method": "cash",
+            }
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["preview"]["linked_sale_id"])
+        self.assertContains(response, "چند فروش باز دارد")
+
+        response = self.client.post("/quick-entry/", {"action": "confirm"})
+        self.assertEqual(response.status_code, 302)
+        payment = Payment.objects.get()
+        self.assertIsNone(payment.sale_id)
+
+    def test_cheque_links_single_open_sale(self):
+        sale = self.make_sale("10000000")
+        self.preview(
+            {
+                "kind": "cheque",
+                "customer_name": "خانم احمدی",
+                "amount_text": "۵ میلیون تومان",
+                "cheque_number": "555111",
+                "due_date_text": "۱۴۰۵/۰۹/۱۵",
+            }
+        )
+        response = self.client.post("/quick-entry/", {"action": "confirm"})
+        self.assertEqual(response.status_code, 302)
+        cheque = Cheque.objects.get()
+        self.assertEqual(cheque.sale_id, sale.pk)
+
+
+class AiQuickTimeoutTests(SimpleTestCase):
+    def _profile(self):
+        return AiProfile(
+            name="تست",
+            base_url="https://example.invalid/v1",
+            api_key="sk-test",
+            model="gpt-4o-mini",
+        )
+
+    def test_chat_turns_read_timeout_into_persian_timeout_error(self):
+        profile = self._profile()
+        with patch("ledger.ai.urllib.request.urlopen", side_effect=TimeoutError):
+            with self.assertRaises(ai.AITimeout) as ctx:
+                ai.chat(profile, [{"role": "user", "content": "سلام"}], json_mode=False)
+        self.assertIsInstance(ctx.exception, ai.AIError)
+        self.assertIn("Timeout", str(ctx.exception))
+        self.assertIn("اینترنت", str(ctx.exception))
+
+    def test_quick_entry_retries_once_after_timeout(self):
+        profile = self._profile()
+        calls = []
+
+        def fake_chat(*args, **kwargs):
+            calls.append(kwargs.get("timeout"))
+            if len(calls) == 1:
+                raise ai.AITimeout("timeout")
+            return ai.AIResult(text='{"kind": "payment"}', usage={})
+
+        with patch("ledger.ai.chat", side_effect=fake_chat):
+            data = ai.parse_quick_entry(profile, "۲ میلیون تومان از خانم احمدی گرفتم")
+        self.assertEqual(data["kind"], "payment")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(calls[0], django_settings.AI_QUICK_TIMEOUT)
+
+    def test_quick_entry_reports_timeout_after_two_attempts(self):
+        profile = self._profile()
+        with patch("ledger.ai.chat", side_effect=ai.AITimeout("timeout")) as fake:
+            with self.assertRaises(ai.AITimeout) as ctx:
+                ai.parse_quick_entry(profile, "متن آزمایشی")
+        self.assertEqual(fake.call_count, 2)
+        self.assertIn("Timeout", str(ctx.exception))
+        self.assertIn("دوباره", str(ctx.exception))
+
+    def test_other_ai_errors_are_not_retried(self):
+        profile = self._profile()
+        with patch("ledger.ai.chat", side_effect=ai.AIError("کلید اشتباه")) as fake:
+            with self.assertRaises(ai.AIError):
+                ai.parse_quick_entry(profile, "متن آزمایشی")
+        self.assertEqual(fake.call_count, 1)

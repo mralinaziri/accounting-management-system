@@ -1,109 +1,241 @@
 {% extends "base.html" %}
 {% load ledger_tags %}
 {% block title %}تنظیمات{% endblock %}
-{% block page_title %}تنظیمات{% endblock %}
+{% block page_title %}تنظیمات برنامه و داده‌های محلی{% endblock %}
+{% block page_sub %} · مشخصات فروشگاه، درصد پورسانت فروشنده‌ها، دستگاه‌های پوز، پشتیبان‌گیری و داده‌های آزمایشی{% endblock %}
+{% block top_actions %}
+<button class="btn btn-sm btn-soft" type="submit" form="settings-form">
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+  ذخیره تنظیمات
+</button>
+{% endblock %}
 {% block content %}
-<div class="grid" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:start">
-  <form method="post" class="card">
+<div class="split split-form">
+  <form method="post" id="settings-form" class="grid">
     {% csrf_token %}
-    <div class="card-head">
-      <div>
-        <h2 class="card-title">فروشگاه، واحد پول و پورسانت</h2>
-        <div class="card-sub">این تنظیمات فقط روی فروش‌های بعدی اثر دارد؛ نرخ هر فروش قبلی روی خودش ذخیره شده است.</div>
+    {% if form.non_field_errors %}
+      <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+    {% endif %}
+      <div class="card section">
+        <div class="card-head">
+          <div class="head-inline">
+            <span class="icon-chip accent" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+            <div>
+              <h2 class="card-title">حالت کاری برنامه (Operating Mode)</h2>
+              <div class="card-sub">این انتخاب روی داشبورد، برچسب مبالغ، گزارش‌ها و منوها اثر دارد. تغییر حالت هیچ اطلاعاتی را حذف نمی‌کند و فاکتورهای قبلی حالت و نرخ خودشان را نگه می‌دارند.</div>
+            </div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="form-grid single">{% include "ledger/_field.html" with field=form.operating_mode %}</div>
+          <div class="alert alert-warn" style="margin-top:14px">
+            <strong>حالت فعلی: {{ settings_obj.operating_mode_label }}</strong><br>
+            {% if settings_obj.is_seller_mode %}
+              شما فروشندهٔ پورسانتی هستید: تمام مبلغ فاکتورها متعلق به فروشگاه است، پول مشتری‌ها به حساب فروشگاه می‌رود و تنها درآمد شما پورسانت است. در این حالت مبلغ فروش هیچ‌جا «درآمد شخصی من» نامیده نمی‌شود.
+            {% else %}
+              شما مالک فروشگاه هستید: مبلغ فروش درآمد فروشگاه است و پورسانت فروشنده‌ها به‌عنوان بدهی/هزینهٔ فروشگاه نمایش داده می‌شود.
+            {% endif %}
+          </div>
+          <label class="check" style="margin-top:12px;display:flex;gap:8px;align-items:center">
+            <input type="checkbox" name="confirm_mode_change" value="1">
+            <span>اگر حالت کاری را عوض کرده‌ام، این تغییر را تأیید می‌کنم (قبل از ذخیره یک پشتیبان ایمنی ساخته می‌شود و در تاریخچه ثبت می‌گردد).</span>
+          </label>
+        </div>
       </div>
-    </div>
-    <div class="form-grid">{% include "ledger/_form.html" %}</div>
 
-    <div class="alert alert-warn" style="margin-top:16px">
-      <strong>پورسانت شما الان چطور حساب می‌شود</strong><br>
-      روی هر فروش، هر کسی فروشنده باشد: {{ other_rate|percent }}.<br>
-      {% if settings_obj.commission_mode == 'sum' %}
-        اگر فروشنده «خودم» باشد: {{ other_rate|percent }} + {{ settings_obj.commission_self|percent }} = <strong>{{ self_rate|percent }}</strong>.
-      {% else %}
-        اگر فروشنده «خودم» باشد: <strong>{{ self_rate|percent }}</strong> (نرخ جدا، بدون جمع با پایه).
-      {% endif %}<br>
-      مبنای فعلی: <strong>{{ settings_obj.get_commission_base_display }}</strong> — با مبنای «مبالغ وصول‌شده»، با ثبت هر پرداخت پورسانت همان فروش بازمحاسبه می‌شود.
-      <br>حالت انتخابی شما: <strong>{{ settings_obj.get_commission_mode_display }}</strong>
-      {% if not settings_obj.commission_mode_confirmed %}
-        <br><span style="color:var(--danger)">این حالت هنوز تأیید نشده است؛ برای رفع هشدار داشبورد، تیک «حالت پورسانت را بررسی و تأیید کردم» را بزنید.</span>
-      {% endif %}
-    </div>
+      <div class="card section">
+        <div class="card-head">
+          <div class="head-inline">
+            <span class="icon-chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/></svg></span>
+            <div>
+              <h2 class="card-title">اطلاعات فروشگاه و واحد پول</h2>
+              <div class="card-sub">برای سربرگ فاکتور A5 و نمایش مبالغ استفاده می‌شود.</div>
+            </div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="form-grid">
+            {% include "ledger/_field.html" with field=form.store_name %}
+            {% include "ledger/_field.html" with field=form.store_phone %}
+            {% include "ledger/_field.html" with field=form.store_address %}
+            {% include "ledger/_field.html" with field=form.currency %}
+          </div>
+        </div>
+      </div>
 
-    <div class="actions" style="margin-top:14px">
-      <button class="btn btn-primary" type="submit">ذخیره تنظیمات</button>
-      <a class="btn" href="{% url 'ledger:ai_settings' %}">تنظیمات هوش مصنوعی</a>
-      <a class="btn" href="{% url 'ledger:backup' %}">پشتیبان‌گیری</a>
-    </div>
+      <div class="card section">
+        <div class="card-head">
+          <div class="head-inline">
+            <span class="icon-chip accent" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></svg></span>
+            <div>
+              <h2 class="card-title">درصد و حالت پورسانت</h2>
+              <div class="card-sub">فقط روی فروش‌های بعدی اثر دارد؛ نرخ هر فروش قبلی روی خودش ذخیره است.</div>
+            </div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="form-grid">
+            {% include "ledger/_field.html" with field=form.commission_normal %}
+            {% include "ledger/_field.html" with field=form.commission_self %}
+            {% include "ledger/_field.html" with field=form.commission_mode %}
+            {% include "ledger/_field.html" with field=form.commission_base %}
+          </div>
+
+          <div class="alert alert-warn" style="margin-top:14px">
+            <strong>پورسانت شما الان چطور حساب می‌شود</strong><br>
+            فروش همکارها: {{ other_rate|percent }} — در همهٔ روزها، حتی جمعه.<br>
+            فروش خودم در روزهای عادی: {{ other_rate|percent }}.<br>
+            فروش خودم در روز جمعه: <strong>{{ self_rate|percent }}</strong> (فقط اگر خودم فروشنده باشم و همان روز جمعه باشد).<br>
+            مبنای فعلی: <strong>{{ settings_obj.get_commission_base_display }}</strong> — با مبنای «مبالغ وصول‌شده»، با ثبت هر پرداخت پورسانت همان فروش بازمحاسبه می‌شود.
+            <br>روز هفته با تقویم شمسی سنجیده می‌شود و نرخ انتخاب‌شده روی هر فاکتور ذخیره می‌ماند؛ تغییر نرخ‌ها فقط روی فروش‌های بعدی اثر دارد.
+            {% if not settings_obj.commission_mode_confirmed %}
+              <br><span style="color:var(--danger)">این حالت هنوز تأیید نشده است؛ برای رفع هشدار داشبورد، تیک «حالت پورسانت را بررسی و تأیید کردم» را بزنید.</span>
+            {% endif %}
+          </div>
+
+          <div class="form-grid single" style="margin-top:14px">
+            {% include "ledger/_field.html" with field=form.commission_mode_confirmed %}
+            {% include "ledger/_field.html" with field=form.followup_days %}
+          </div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <div class="card-head">
+          <div class="head-inline">
+            <span class="icon-chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+            <div>
+              <h2 class="card-title">کانال‌های ارسال پیام</h2>
+              <div class="card-sub">برای ارسال فاکتور و پیام یادآور قسط؛ خالی بماندن یعنی توکن تغییر نکند.</div>
+            </div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="form-grid">
+            {% include "ledger/_field.html" with field=form.rubika_token %}
+            {% include "ledger/_field.html" with field=form.telegram_token %}
+            {% include "ledger/_field.html" with field=form.bale_token %}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="actions">
+          <button class="btn btn-primary" type="submit">ذخیره تنظیمات</button>
+          <a class="btn" href="{% url 'ledger:ai_settings' %}">تنظیمات هوش مصنوعی</a>
+          <a class="btn" href="{% url 'ledger:backup' %}">پشتیبان‌گیری</a>
+        </div>
+      </div>
   </form>
 
-  <div>
-    <div class="card">
-      <div class="card-head">
-        <h2 class="card-title">فروشنده‌ها</h2>
-        <a class="btn btn-sm" href="{% url 'ledger:seller_create' %}">+ فروشنده</a>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>نام</th><th>نوع</th><th>وضعیت</th></tr></thead>
-          <tbody>
-          {% for seller in sellers %}
-            <tr>
-              <td>{{ seller.name }}</td>
-              <td>{% if seller.is_self %}<span class="badge badge-brand">خودم</span>{% else %}<span class="badge">همکار</span>{% endif %}</td>
-              <td>{% if seller.active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge">غیرفعال</span>{% endif %}</td>
-            </tr>
-          {% empty %}<tr><td colspan="3" class="empty">فروشنده‌ای ثبت نشده است.</td></tr>{% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <p class="muted" style="margin-top:10px">«خودم» بودن یک فروشنده، نرخ پورسانت را تعیین می‌کند. برای هر فروش، فروشنده روی فاکتور ذخیره می‌شود.</p>
+    <div class="card" style="margin-top:16px">
+      <div class="card-head"><div><h2 class="card-title">بازمحاسبهٔ پورسانت فروش‌های قبلی</h2><div class="card-sub">نرخ هر فروش موقع ثبت روی خودش ذخیره می‌شود؛ بعد از هر تغییر قاعده یک‌بار این را بزنید تا همهٔ فروش‌ها با نرخ جدید حساب شوند.</div></div></div>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="recalc_commissions">
+        <button class="btn btn-soft" type="submit" onclick="return confirm('نرخ پورسانت همهٔ فروش‌های قبلی با قاعدهٔ فعلی بازمحاسبه شود؟')">بازمحاسبهٔ نرخ و مبلغ پورسانت همهٔ فروش‌ها</button>
+      </form>
     </div>
 
-    <div class="card" style="margin-top:16px">
-      <div class="card-head">
-        <h2 class="card-title">پوزها و حساب‌ها</h2>
-        <a class="btn btn-sm" href="{% url 'ledger:pos_create' %}">+ پوز</a>
+    <div class="grid">
+      <div class="card section">
+        <div class="card-head">
+          <div class="head-inline">
+            <span class="icon-chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg></span>
+            <div>
+              <h2 class="card-title">فروشنده‌ها و درصد پورسانت</h2>
+              <div class="card-sub">درصد پورسانت هر فروشنده</div>
+            </div>
+          </div>
+          <a class="btn btn-sm btn-soft" href="{% url 'ledger:seller_create' %}">+ فروشنده</a>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>نام</th><th>نوع</th><th>درصد</th><th>وضعیت</th></tr></thead>
+            <tbody>
+            {% for row in seller_rows %}
+              <tr>
+                <td>{{ row.seller.name }}</td>
+                <td>{% if row.seller.is_self %}<span class="badge badge-brand">خودم</span>{% else %}<span class="badge">همکار</span>{% endif %}</td>
+                <td><strong>{{ row.rate|percent }}</strong> <span class="muted">روز عادی</span>{% if row.friday_rate %} · <strong>{{ row.friday_rate|percent }}</strong> <span class="muted">جمعه</span>{% endif %}</td>
+                <td>{% if row.seller.active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge">غیرفعال</span>{% endif %}</td>
+              </tr>
+            {% empty %}<tr><td colspan="4" class="empty">فروشنده‌ای ثبت نشده است.</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>نام دستگاه / حساب</th><th>وضعیت</th></tr></thead>
-          <tbody>
-          {% for pos in pos_devices %}
-            <tr><td>{{ pos.name }}</td><td>{% if pos.active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge">غیرفعال</span>{% endif %}</td></tr>
-          {% empty %}<tr><td colspan="2" class="empty">پوزی تعریف نشده است.</td></tr>{% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <p class="muted" style="margin-top:10px">برای ته‌حساب شبانه، نام پوز را دقیقاً مثل برگه دستگاه بنویسید (مثلاً «پوز ملت»).</p>
-    </div>
 
-    <div class="card" style="margin-top:16px">
-      <h2 class="card-title">داده‌های آزمایشی</h2>
-      <p class="muted">برای دیدن داشبورد و گزارش‌ها می‌توانید داده نمونه بسازید؛ همه رکوردها با «آزمایشی» علامت می‌خورند و با یک کلیک حذف می‌شوند.</p>
-      <div class="actions">
-        <form method="post" action="{% url 'ledger:demo_data' %}">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="seed">
-          <button class="btn btn-sm" type="submit">ساخت داده آزمایشی</button>
-        </form>
-        <form method="post" action="{% url 'ledger:demo_data' %}" data-confirm="فقط رکوردهای آزمایشی حذف شوند؟ داده واقعی دست‌نخورده می‌ماند.">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="purge">
-          <input type="hidden" name="confirm" value="1">
-          <button class="btn btn-sm btn-danger" type="submit">حذف داده آزمایشی</button>
-        </form>
+      <div class="card section">
+        <div class="card-head">
+          <div class="head-inline">
+            <span class="icon-chip accent" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/><path d="M6 15h4"/></svg></span>
+            <div>
+              <h2 class="card-title">دستگاه‌های پوز</h2>
+              <div class="card-sub">مثل برگه دستگاه (مثلاً «پوز ملت»)</div>
+            </div>
+          </div>
+          <a class="btn btn-sm btn-soft" href="{% url 'ledger:pos_create' %}">+ پوز</a>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>نام دستگاه / حساب</th><th>وضعیت</th></tr></thead>
+            <tbody>
+            {% for pos in pos_devices %}
+              <tr><td>{{ pos.name }}</td><td>{% if pos.active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge">غیرفعال</span>{% endif %}</td></tr>
+            {% empty %}<tr><td colspan="2" class="empty">پوزی تعریف نشده است.</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
 
-    <div class="card" style="margin-top:16px">
-      <h2 class="card-title">دسترسی سریع</h2>
-      <div class="actions">
-        <a class="btn btn-sm" href="{% url 'ledger:audit_log' %}">تاریخچه تغییرات</a>
-        <a class="btn btn-sm" href="{% url 'ledger:backup' %}">پشتیبان و بازیابی</a>
-        <a class="btn btn-sm" href="{% url 'ledger:commission_statement' %}">صورت‌حساب پورسانت</a>
-        <a class="btn btn-sm" href="{% url 'ledger:pos_reconciliation' %}">ته‌حساب پوز</a>
+      <div class="card section">
+        <div class="card-head">
+          <div class="head-inline">
+            <span class="icon-chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span>
+            <div>
+              <h2 class="card-title">داده‌های آزمایشی</h2>
+              <div class="card-sub">همه رکوردها با «آزمایشی» علامت می‌خورند و با یک کلیک حذف می‌شوند.</div>
+            </div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="note-box warn">داده آزمایشی فقط برای تمرین است؛ پیش از ثبت فروش واقعی آن را حذف کنید.</div>
+          <div class="actions" style="margin-top:12px">
+            <form method="post" action="{% url 'ledger:demo_data' %}">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="seed">
+              <button class="btn btn-sm" type="submit">ساخت داده آزمایشی</button>
+            </form>
+            <form method="post" action="{% url 'ledger:demo_data' %}" data-confirm="فقط رکوردهای آزمایشی حذف شوند؟ داده واقعی دست‌نخورده می‌ماند.">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="purge">
+              <input type="hidden" name="confirm" value="1">
+              <button class="btn btn-sm btn-danger" type="submit">حذف داده آزمایشی</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <div class="card-head">
+          <div class="head-inline">
+            <span class="icon-chip accent" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></span>
+            <div>
+              <h2 class="card-title">دسترسی سریع</h2>
+              <div class="card-sub">پشتیبان‌گیری، تاریخچه و گزارش‌ها</div>
+            </div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="actions">
+            <a class="btn btn-sm" href="{% url 'ledger:audit_log' %}">تاریخچه تغییرات</a>
+            <a class="btn btn-sm" href="{% url 'ledger:backup' %}">پشتیبان و بازیابی</a>
+            <a class="btn btn-sm" href="{% url 'ledger:commission_statement' %}">صورت‌حساب پورسانت</a>
+            <a class="btn btn-sm" href="{% url 'ledger:pos_reconciliation' %}">ته‌حساب پوز</a>
+          </div>
+        </div>
       </div>
     </div>
   </div>
-</div>
 {% endblock %}

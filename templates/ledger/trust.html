@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% load ledger_tags %}
+{% block title %}حساب کتاب مشترک{% endblock %}
+{% block page_title %}حساب کتاب مشترک{% endblock %}
+{% block top_actions %}
+  <a class="btn btn-sm" href="{% url 'ledger:attention' %}">نیازمند رسیدگی</a>
+{% endblock %}
+{% block content %}
+<div class="alert alert-info">
+  این صفحه حساب کتاب مشترک شما با فروشگاه و همکار است: هم طلب پورسانت شما از فروشگاه، هم دفتر دقیق <strong>{{ account.name }}</strong> است. اگر کسی به شما بدهکار است، با «طلب من از او» ثبتش کنید و وقتی پولی داد با «دریافت از طلب» کم کنید؛ این مبالغ در فروش‌ها و ماندهٔ پول حساب نمی‌آیند. در دفتر هم: هر پولی که وارد این حساب می‌شود («واریز به حساب من») و هر مبلغی که از آن به جایی زده می‌شود («انتقال از حساب من») اینجا ثبت می‌شود، با ماندهٔ حساب بعد از هر حرکت. اگر بعداً مشخص شد پول به چند جا رفته، با همین ردیف‌ها و ماندهٔ هر شخص دقیقاً معلوم می‌شود چه مبلغی کجا رفته و چقدر باقی مانده است.
+  <br><strong>طلب من از این حساب</strong> = پورسانت‌های سررسیدشده‌ای که هنوز نگرفته‌ام + طلب‌هایی که با «طلب من از او» ثبت کرده‌ام (مثل پولی که به او داده‌ام). پورسانت هر ماه در پایان ماه بعد خودکار به این مانده اضافه می‌شود.
+</div>
+
+<div class="grid grid-4">
+  <div class="card stat accent"><div class="stat-label">طلب پورسانت من از فروشگاه</div><div class="stat-value">{{ commission.payable|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">پرداخت‌شده: {{ commission.paid|toman }} · پورسانت برج پرداخت‌نشده: {{ legacy_outstanding|toman }}</div></div>
+  <div class="card stat"><div class="stat-label">واریز مشتری‌ها</div><div class="stat-value">{{ summary.in_total|toman }} <small>{{ currency_label }}</small></div></div>
+  <div class="card stat danger"><div class="stat-label">انتقال از حساب</div><div class="stat-value">{{ summary.out_total|toman }}</div></div>
+  <div class="card stat accent"><div class="stat-label">طلب من از این حساب</div><div class="stat-value">{{ receivable|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">پورسانت سررسیدهٔ پرداخت‌نشده: {{ due_commission|toman }} + پورسانت برج: {{ legacy_outstanding|toman }} + طلب ثبت‌شده: {{ summary.owed|toman }}</div></div>
+  <div class="card stat"><div class="stat-label">پول موجود در حساب مشترک</div><div class="stat-value">{{ summary.balance|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">واریز {{ summary.in_total|toman }} − انتقال {{ summary.out_total|toman }}</div></div>
+  <div class="card stat danger"><div class="stat-label">طلب من از افراد</div><div class="stat-value">{{ summary.owed|toman }} <small>{{ currency_label }}</small></div><div class="stat-note">دریافت‌شده از طلب: {{ summary.paid_total|toman }}</div></div>
+  <div class="card stat warn"><div class="stat-label">تعداد افراد</div><div class="stat-value">{{ summary.people }}</div></div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><div><h2 class="card-title">پورسانت‌های سررسیدشده و آینده</h2><div class="card-sub">پورسانت هر ماه در پایان ماه بعد به حساب همکار اضافه می‌شود (پورسانت آبان آخر آذر سررسید می‌شود). این مبالغ در «طلب من از این حساب» بالا حساب می‌شوند.</div></div></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ماه فروش</th><th>تاریخ اضافه‌شدن به حساب</th><th>پورسانت خالص</th><th>دریافت‌شده</th><th>مانده</th><th>وضعیت</th></tr></thead>
+    <tbody>
+    {% for item in legacy_rows %}
+      <tr>
+        <td>{{ item.label }} <span class="badge">پورسانت برج</span></td>
+        <td class="numeric">{{ item.due_date|jalali }}</td>
+        <td class="numeric">{{ item.earned|toman }}</td>
+        <td class="numeric">{{ item.paid|toman }}</td>
+        <td class="numeric">{{ item.amount|toman }}</td>
+        <td>{% if item.settled %}<span class="badge badge-ok">پرداخت‌شده</span>{% else %}<span class="badge badge-danger">{{ item.status_label }}</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    {% for item in payout_reminders %}
+      <tr>
+        <td>{{ item.label }}</td>
+        <td class="numeric">{{ item.due_date|jalali }}</td>
+        <td class="numeric">{{ item.earned|toman }}</td>
+        <td class="numeric">{{ item.paid|toman }}</td>
+        <td class="numeric">{{ item.amount|toman }}</td>
+        <td>{% if item.ready %}<span class="badge badge-warn">به حساب اضافه شد</span>{% else %}<span class="badge">هنوز سررسید نشده</span>{% endif %}</td>
+      </tr>
+    {% empty %}
+      {% if not legacy_rows %}<tr><td colspan="6" class="empty">پورسانت پرداخت‌نشده‌ای نیست.</td></tr>{% endif %}
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+{% if summary.review_total %}
+<div class="alert alert-warn" style="margin-top:16px">
+  <strong>{{ summary.review_total|toman }} {{ currency_label }} نیازمند تأیید است</strong> و در ماندهٔ قطعی حساب نشده: {% for row in summary.review %}{{ row.label }} ({{ row.review_total|toman }}){% if not forloop.last %}، {% endif %}{% endfor %}.
+</div>
+{% endif %}
+
+{% if summary.categories %}
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><div><h2 class="card-title">تفکیک مطالبات بر اساس دسته</h2><div class="card-sub">بدهی نقدی، بدهی قبلی، پورسانت برج و پرداخت کارت هر کدام مستقل حساب می‌شوند.</div></div></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>دسته</th><th>طلب</th><th>دریافت</th><th>مانده</th></tr></thead>
+    <tbody>
+    {% for row in summary.categories %}
+      <tr><td>{{ row.label }}</td><td class="numeric">{{ row.debt|toman }}</td><td class="numeric">{{ row.paid|toman }}</td><td class="numeric">{{ row.balance|toman }}</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><th>جمع</th><th class="numeric">{{ summary.debt_total|toman }}</th><th class="numeric">{{ summary.paid_total|toman }}</th><th class="numeric">{{ summary.owed|toman }}</th></tr></tfoot>
+  </table></div>
+</div>
+{% endif %}
+
+<div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);align-items:start;margin-top:16px">
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">ثبت واریز یا انتقال</h2>
+        <div class="card-sub">برای واریز مشتری، «واریز مشتری به حساب» و برای پولی که به کسی/جایی دادی، «انتقال از حساب» را انتخاب کن.</div>
+      </div>
+    </div>
+    <form method="post">
+      {% csrf_token %}
+      <div class="form-grid">{% include "ledger/_form.html" %}</div>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn btn-primary" type="submit">ثبت کنید</button>
+      </div>
+    </form>
+  </div>
+
+  <div>
+    <div class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">کی به کیه</h2><div class="card-sub">«مانده نزد من» = واریز او − انتقال‌هایش. «مانده طلب» = طلبی که برای او ثبت کرده‌اید − دریافتی‌ها؛ ربطی به پول حساب ندارد.</div></div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>شخص</th><th>واریز</th><th>انتقال</th><th>مانده نزد من</th><th>طلب من از او</th><th>دریافت از طلب</th><th>مانده طلب</th></tr></thead>
+        <tbody>
+        {% for row in summary.balances %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td class="numeric">{{ row.in_total|toman }}</td>
+            <td class="numeric">{{ row.out_total|toman }}</td>
+            <td class="numeric">
+              {% if row.balance < 0 %}
+                <span class="badge badge-danger">{{ row.balance|toman }} بدهکار</span>
+              {% else %}
+                <span class="badge badge-ok">{{ row.balance|toman }}</span>
+              {% endif %}
+            </td>
+            <td class="numeric">{{ row.debt_total|toman }}</td>
+            <td class="numeric">{{ row.paid_total|toman }}</td>
+            <td class="numeric">
+              {% if row.debt_balance > 0 %}
+                <span class="badge badge-danger">{{ row.debt_balance|toman }} بدهکار</span>
+              {% else %}
+                <span class="muted">—</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7" class="empty">هنوز حرکتی ثبت نشده است.</td></tr>
+        {% endfor %}
+        </tbody>
+        {% if summary.balances %}
+        <tfoot>
+          <tr><th colspan="3">جمع</th><th class="numeric">{{ summary.balance|toman }}</th><th></th><th></th><th class="numeric">{{ summary.owed|toman }}</th></tr>
+        </tfoot>
+        {% endif %}
+      </table></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-head"><div><h2 class="card-title">حرکت‌های حساب</h2><div class="card-sub">آخرین ۲۰۰ حرکت در {{ account.name }}</div></div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>تاریخ</th><th>نوع</th><th>دسته</th><th>شخص</th><th>مبلغ</th><th>مانده حساب پس از حرکت</th><th>روش</th><th>پیگیری / توضیح</th><th></th></tr></thead>
+        <tbody>
+        {% for movement in movements %}
+          <tr>
+            <td>{{ movement.movement_date|jalali }}</td>
+            <td>
+              {% if movement.direction == 'in' %}
+                <span class="badge badge-ok">واریز به حساب من</span>
+              {% elif movement.direction == 'debt' %}
+                <span class="badge badge-warn">طلب من از او</span>
+              {% elif movement.direction == 'paid' %}
+                <span class="badge badge-ok">دریافت از طلب</span>
+              {% else %}
+                <span class="badge badge-warn">انتقال از حساب من</span>
+              {% endif %}
+            </td>
+            <td>{{ movement.get_category_display }}</td>
+            <td>{{ movement.person_label }}{% if movement.needs_review %} <span class="badge badge-danger">نیازمند تأیید</span>{% endif %}</td>
+            <td class="numeric">{{ movement.amount|toman }}</td>
+            <td class="numeric">{{ movement.balance_after|toman }}</td>
+            <td>{{ movement.get_method_display }}</td>
+            <td>{{ movement.reference }}{% if movement.note %}<div class="muted">{{ movement.note }}</div>{% endif %}</td>
+            <td>
+              <form method="post" action="{% url 'ledger:trust_movement_delete' movement.pk %}" data-confirm="این حرکت حذف شود؟ در تاریخچه ثبت می‌شود.">
+                {% csrf_token %}
+                <input type="hidden" name="confirm" value="1">
+                <button class="btn btn-sm btn-danger" type="submit">حذف</button>
+              </form>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="9" class="empty">حرکتی ثبت نشده است.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+</div>
+{% endblock %}

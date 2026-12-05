@@ -100,16 +100,3 @@ def money_to_words(value, currency: str = "تومان") -> str:
         text = f"منفی {text}"
     return f"{text} {currency}".strip()
 
-
-def grouped(value, decimals: int = 0) -> str:
-    """عدد با جداکننده هزارگان و ارقام فارسی."""
-    try:
-        amount = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
-        return ""
-    if decimals:
-        raw = f"{amount:,.{decimals}f}"
-    else:
-        raw = f"{amount:,.0f}"
-    persian = "۰۱۲۳۴۵۶۷۸۹"
-    return "".join(persian[int(char)] if char.isdigit() else char for char in raw)

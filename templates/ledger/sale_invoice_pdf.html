@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <title>فاکتور فروش #{{ sale.pk }}</title>
+  <style>{{ invoice_css|safe }}</style>
+  <style>
+    html, body { background: #fff; }
+    .sheet { margin: 0; box-shadow: none; }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    {% include "ledger/_invoice_copy.html" with filled=True %}
+    {% include "ledger/_invoice_copy.html" with filled=False %}
+  </main>
+</body>
+</html>

@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}پیام تبلیغاتی{% endblock %}
+{% block page_title %}پیام تبلیغاتی{% endblock %}
+{% block head %}
+<style>
+  #id_customers {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 8px;
+    max-height: 320px;
+    overflow: auto;
+  }
+  #id_customers li label {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    background: var(--surface-2);
+    padding: 8px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="alert alert-info">
+  پیام‌ها با ربات‌های شما ارسال می‌شوند (نه حساب شخصی). ابتدا روبیکا امتحان می‌شود و اگر در دسترس نبود، همان پیام از تلگرام و بعد بله می‌رود؛ پس هر مشتری باید دست‌کم در یکی از این پیام‌رسان‌ها شناسهٔ چت داشته باشد. متن برای هر گیرنده جداگانه و با فاصلهٔ کوتاه فرستاده می‌شود.
+</div>
+
+{% if not messengers_ready %}
+  <div class="alert alert-danger">
+    هیچ توکن پیام‌رسانی تنظیم نشده است؛ دست‌کم توکن ربات روبیکا یا تلگرام را در <a href="{% url 'ledger:settings' %}">تنظیمات</a> ذخیره کنید.
+  </div>
+{% endif %}
+
+<div class="card" style="margin-bottom:16px">
+  <div class="card-head">
+    <div>
+      <h2 class="card-title">تست اتصال پیام‌رسان‌ها</h2>
+      <div class="card-sub">هر توکن ذخیره‌شده را جدا امتحان می‌کند؛ بدون ارسال پیام و بدون نیاز به شناسهٔ چت.</div>
+    </div>
+    <form method="post" action="{% url 'ledger:broadcast_test' %}">
+      {% csrf_token %}
+      <button class="btn btn-secondary" type="submit">تست اتصال</button>
+    </form>
+  </div>
+  {% if connection_results %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>کانال</th><th>وضعیت</th><th>نتیجه</th></tr></thead>
+        <tbody>
+        {% for row in connection_results %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td>
+              {% if row.status == "ok" %}<span class="badge badge-ok">در دسترس</span>
+              {% elif row.status == "missing" %}<span class="badge">توکن تنظیم نشده</span>
+              {% else %}<span class="badge badge-danger">خطا</span>{% endif %}
+            </td>
+            <td class="muted">{{ row.detail|default:"—" }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</div>
+
+<div class="grid" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:start">
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">متن و گیرندگان</h2>
+        <div class="card-sub">{{ recipients_ready }} مشتری دست‌کم در یکی از پیام‌رسان‌ها شناسهٔ چت دارند.</div>
+      </div>
+    </div>
+    <form method="post" action="{% url 'ledger:broadcast' %}">
+      {% csrf_token %}
+      {% if form.non_field_errors %}
+        <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+      {% endif %}
+      <div class="form-grid">
+        <div class="field full">
+          <label for="{{ form.text.id_for_label }}">{{ form.text.label }} <span style="color:var(--danger)">*</span></label>
+          {{ form.text }}
+          <span class="helptext">{{ form.text.help_text }}</span>
+          {{ form.text.errors }}
+        </div>
+        <div class="field full">
+          <label>{{ form.customers.label }} <span style="color:var(--danger)">*</span></label>
+          {{ form.customers }}
+          <span class="helptext">{{ form.customers.help_text }}</span>
+          {{ form.customers.errors }}
+        </div>
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn btn-primary" type="submit">ارسال به مشتریان انتخاب‌شده</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">نتیجهٔ ارسال</h2>
+    {% if stopped_reason %}
+      <div class="alert alert-warning" style="margin-bottom:12px">
+        {{ stopped_reason }}{% if skipped %} {{ skipped }} مشتری ارسال نشد.{% endif %}
+      </div>
+    {% endif %}
+    {% if results %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>مشتری</th><th>کانال</th><th>وضعیت</th><th>پیام</th></tr></thead>
+          <tbody>
+          {% for row in results %}
+            <tr>
+              <td>{{ row.customer.name }}</td>
+              <td>{{ row.channel|default:"—" }}</td>
+              <td>
+                {% if row.status == "sent" %}<span class="badge badge-ok">ارسال شد</span>
+                {% elif row.status == "no_chat" %}<span class="badge">شناسهٔ چت ندارد</span>
+                {% else %}<span class="badge badge-danger">ناموفق</span>{% endif %}
+              </td>
+              <td class="muted">{{ row.error|default:"—" }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">هنوز ارسالی انجام نشده است. متن را بنویسید، مشتری‌ها را انتخاب کنید و ارسال بزنید.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

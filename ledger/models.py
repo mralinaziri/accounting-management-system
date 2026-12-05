@@ -6,12 +6,17 @@ from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
 
+from .defaults import DEFAULT_STORE_NAME, DEFAULT_TRUST_ACCOUNT
 from .jalali import MONTHS, commission_payout_date, to_jalali_date
 from .textnorm import normalize_text, name_key
 
 
 MONEY = {"max_digits": 18, "decimal_places": 2, "default": Decimal("0.00")}
 RATE = {"max_digits": 6, "decimal_places": 2, "default": Decimal("0.00")}
+
+# یادداشت ثابت پرداخت‌هایی که فرم فروش می‌سازد؛ برای تشخیص و مقایسه هنگام ویرایش.
+CASH_PAYMENT_NOTE = "پرداخت نقدی فروش"
+DOWN_PAYMENT_NOTE = "پیش‌پرداخت فروش"
 
 
 def _money(value) -> Decimal:
@@ -32,18 +37,30 @@ class AppSettings(models.Model):
         RIAL = "rial", "ریال"
 
     class CommissionMode(models.TextChoices):
-        REPLACE = "replace", "جایگزین (نرخ جدا برای فروش خودم)"
-        SUM = "sum", "جمع (پایه + اضافه فروش خودم)"
+        REPLACE = "replace", "جایگزین (نرخ فروش خودم = همین درصد)"
+        SUM = "sum", "جمع (پایه + درصد اضافهٔ خودم) — فقط برای سازگاری با سوابق قدیمی"
+
+    class OperatingMode(models.TextChoices):
+        OWNER = "owner", "مالک فروشگاه (تمام درآمد فروش برای من)"
+        SELLER = "seller", "فروشندهٔ پورسانتی (فقط پورسانت درآمد من است)"
 
     class CommissionBase(models.TextChoices):
         TOTAL = "total", "مبلغ کل فروش"
         COLLECTED = "collected", "مبالغ وصول‌شده"
 
-    store_name = models.CharField(max_length=120, default="فروشگاه لوازم خانگی")
+    store_name = models.CharField(max_length=120, default=DEFAULT_STORE_NAME)
     store_phone = models.CharField(max_length=40, blank=True)
     store_address = models.CharField(max_length=300, blank=True)
     currency = models.CharField(max_length=10, choices=Currency.choices, default=Currency.TOMAN)
+    operating_mode = models.CharField(
+        max_length=10,
+        choices=OperatingMode.choices,
+        default=OperatingMode.SELLER,
+        verbose_name="حالت کاری (Operating Mode)",
+        help_text="در حالت فروشنده، مبلغ فروش درآمد شخصی شما نیست و فقط پورسانت طلب شماست.",
+    )
     commission_normal = models.DecimalField(**RATE, validators=[MinValueValidator(0)])
+    # نرخ پورسانت فروش من؛ فروش همکارها از commission_normal استفاده می‌کند.
     commission_self = models.DecimalField(**RATE, validators=[MinValueValidator(0)])
     commission_mode = models.CharField(
         max_length=12, choices=CommissionMode.choices, default=CommissionMode.REPLACE
@@ -60,25 +77,65 @@ class AppSettings(models.Model):
         validators=[MinValueValidator(0), MaxValueValidator(30)],
         verbose_name="پنجره یادآوری سررسیدهای نزدیک (روز)",
     )
+    rubika_token = models.CharField(
+        max_length=200, blank=True, verbose_name="توکن ربات روبیکا"
+    )
+    telegram_token = models.CharField(
+        max_length=200, blank=True, verbose_name="توکن ربات تلگرام"
+    )
+    bale_token = models.CharField(
+        max_length=200, blank=True, verbose_name="توکن ربات بله"
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = "تنظیمات برنامه"
         verbose_name_plural = "تنظیمات برنامه"
 
+    @staticmethod
+    def mask_token(value: str) -> str:
+        token = (value or "").strip()
+        if not token:
+            return ""
+        if len(token) <= 4:
+            return "••••"
+        return f"••••••••{token[-4:]}"
+
+    @property
+    def masked_rubika_token(self) -> str:
+        return self.mask_token(self.rubika_token)
+
+    @property
+    def masked_telegram_token(self) -> str:
+        return self.mask_token(self.telegram_token)
+
+    @property
+    def masked_bale_token(self) -> str:
+        return self.mask_token(self.bale_token)
+
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+
+    @property
+    def is_seller_mode(self) -> bool:
+        return self.operating_mode == self.OperatingMode.SELLER
+
+    @property
+    def operating_mode_label(self) -> str:
+        return "فروشندهٔ پورسانتی" if self.is_seller_mode else "مالک فروشگاه"
 
     @classmethod
     def load(cls) -> "AppSettings":
         obj, _ = cls.objects.get_or_create(
             pk=1,
             defaults={
-                # قاعده فروشگاه: ۱٪ روی فروش هر کس و ۳٪ کل وقتی خودم می‌فروشم.
+                # قاعده فروشگاه: ۱٪ برای فروش همکارها و ۳٪ برای فروش خودم،
+                # مستقل از روز هفته.
                 "commission_normal": Decimal("1.00"),
                 "commission_self": Decimal("3.00"),
                 "commission_mode": cls.CommissionMode.REPLACE,
+                "operating_mode": cls.OperatingMode.SELLER,
             },
         )
         return obj
@@ -106,6 +163,15 @@ class Customer(TimeStamped):
     postal_code = models.CharField(max_length=20, blank=True)
     address = models.CharField(max_length=300, blank=True)
     note = models.TextField(blank=True)
+    rubika_chat_id = models.CharField(
+        max_length=120, blank=True, verbose_name="شناسه چت روبیکا"
+    )
+    telegram_chat_id = models.CharField(
+        max_length=120, blank=True, verbose_name="شناسه چت تلگرام"
+    )
+    bale_chat_id = models.CharField(
+        max_length=120, blank=True, verbose_name="شناسه چت بله"
+    )
     is_deleted = models.BooleanField(default=False)
 
     class Meta:
@@ -288,9 +354,22 @@ class Sale(TimeStamped):
         CORRECTED = "corrected", "اصلاح‌شده"
         RETURNED = "returned", "برگشت‌خورده"
 
+    class InstallmentOwner(models.TextChoices):
+        SELF = "self", "خودم"
+        PARTNER = "partner", "بر عهده همکار"
+
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="sales")
     seller = models.ForeignKey(Seller, on_delete=models.PROTECT, related_name="sales")
     seller_is_self = models.BooleanField(default=False)
+    # حالت کاری و قانون پورسانت هنگام ثبت، برای اینکه تغییرات آینده سابقه را عوض نکند.
+    operating_mode = models.CharField(
+        max_length=10,
+        choices=AppSettings.OperatingMode.choices,
+        default=AppSettings.OperatingMode.SELLER,
+        verbose_name="حالت کاری هنگام ثبت",
+    )
+    commission_reason = models.CharField(max_length=60, blank=True, verbose_name="قانون اعمال‌شده")
+    invoice_number = models.CharField(max_length=40, blank=True, db_index=True, verbose_name="شماره فاکتور")
     product = models.ForeignKey(
         Product, on_delete=models.SET_NULL, null=True, blank=True, related_name="sales"
     )
@@ -311,6 +390,13 @@ class Sale(TimeStamped):
         max_length=12, choices=PaymentType.choices, default=PaymentType.CASH
     )
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.ACTIVE)
+    # اقساط (و پیش‌پرداخت) این فروش را چه کسی ثبت و پیگیری می‌کند.
+    installments_owner = models.CharField(
+        max_length=10,
+        choices=InstallmentOwner.choices,
+        default=InstallmentOwner.SELF,
+        verbose_name="مسئول اقساط",
+    )
     down_payment = models.DecimalField(**MONEY)
     notes = models.TextField(blank=True)
     attachment = models.ImageField(upload_to="ledger/sales/%Y/%m/", blank=True, null=True)
@@ -353,6 +439,10 @@ class Sale(TimeStamped):
         return _money(sum((item.line_total for item in items), Decimal("0.00")))
 
     @property
+    def installments_on_partner(self) -> bool:
+        return self.installments_owner == self.InstallmentOwner.PARTNER
+
+    @property
     def store_profit_amount(self) -> Decimal:
         return (self.total_amount * self.store_profit_percent / Decimal("100")).quantize(
             Decimal("0.01")
@@ -373,8 +463,44 @@ class Sale(TimeStamped):
 
     @property
     def commission_due_date(self):
-        """پورسانت این فروش، اول ماه دوم بعد از ماه فروش قابل دریافت است."""
+        """پورسانت این فروش، اول ماه بعد از ماه فروش قابل دریافت است."""
         return commission_payout_date(self.sale_datetime)
+
+    @property
+    def commission_paid_amount(self) -> Decimal:
+        value = self.commission_payout_lines.aggregate(total=Sum("amount"))["total"]
+        return _money(value or 0)
+
+    @property
+    def commission_remaining_amount(self) -> Decimal:
+        return max(Decimal("0.00"), self.net_commission - self.commission_paid_amount)
+
+    @property
+    def commission_status(self) -> str:
+        """وضعیت پورسانت: پرداخت‌شده، بخشی، سررسیدشده، در انتظار، اصلاح‌شده، لغوشده."""
+        if self.status == Sale.Status.RETURNED:
+            return "cancelled"
+        if self.status == Sale.Status.CORRECTED:
+            return "corrected"
+        if self.commission_remaining_amount <= 0:
+            return "paid"
+        if self.commission_paid_amount > 0:
+            return "partial"
+        due = self.commission_due_date
+        if due and due <= timezone.localdate():
+            return "due"
+        return "pending"
+
+    @property
+    def commission_status_label(self) -> str:
+        return {
+            "paid": "پرداخت‌شده",
+            "partial": "پرداخت جزئی",
+            "due": "سررسیدشده",
+            "pending": "در انتظار تسویه",
+            "corrected": "اصلاح‌شده",
+            "cancelled": "لغوشده (برگشت فروش)",
+        }.get(self.commission_status, "")
 
 
 class SaleItem(TimeStamped):
@@ -616,7 +742,16 @@ class InstallmentAllocation(TimeStamped):
 
 
 class CommissionSettlement(TimeStamped):
+    """پورسانت‌های قدیمی/برج: مبلغی که به من تعلق گرفته و ممکن است هنوز پرداخت نشده باشد."""
+
+    title = models.CharField(max_length=120, blank=True, verbose_name="عنوان")
     amount = models.DecimalField(**MONEY)
+    amount_paid = models.DecimalField(**MONEY, verbose_name="دریافت‌شده")
+    counts_in_balance = models.BooleanField(
+        default=True,
+        verbose_name="در ماندهٔ طلب حساب شود",
+        help_text="اگر خاموش شود، این پورسانت در جمع بدهی نمی‌آید ولی سابقه‌اش می‌ماند.",
+    )
     settled_at = models.DateTimeField(default=timezone.now)
     note = models.TextField(blank=True)
     reference = models.CharField(max_length=100, blank=True)
@@ -629,7 +764,189 @@ class CommissionSettlement(TimeStamped):
         verbose_name_plural = "تسویه‌های پورسانت"
 
     def __str__(self) -> str:
-        return f"تسویه {self.amount}"
+        return self.title or f"پورسانت برج {self.amount:,.0f}"
+
+    @property
+    def remaining_amount(self) -> Decimal:
+        return _money(max(Decimal("0.00"), self.amount - self.amount_paid))
+
+    @property
+    def is_settled(self) -> bool:
+        return self.remaining_amount <= 0
+
+    @property
+    def status_label(self) -> str:
+        if self.is_settled:
+            return "پرداخت‌شده"
+        if self.amount_paid > 0:
+            return "پرداخت جزئی"
+        return "سررسیدشده"
+
+
+class CommissionPayout(TimeStamped):
+    """سند دریافت پورسانت از فروشگاه؛ فقط با تخصیص به فروش‌ها مطالبات را کم می‌کند."""
+
+    amount = models.DecimalField(**MONEY)
+    paid_at = models.DateField(default=timezone.localdate, verbose_name="تاریخ دریافت")
+    reference = models.CharField(max_length=100, blank=True, verbose_name="شماره پیگیری / مرجع")
+    note = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-paid_at", "-pk"]
+        verbose_name = "دریافت پورسانت"
+        verbose_name_plural = "دریافت‌های پورسانت"
+
+    def __str__(self) -> str:
+        return f"دریافت پورسانت {self.amount:,.0f} — {self.paid_at}"
+
+    @property
+    def allocated_amount(self) -> Decimal:
+        value = self.lines.aggregate(total=Sum("amount"))["total"]
+        return _money(value or 0)
+
+    @property
+    def unallocated_amount(self) -> Decimal:
+        return _money(self.amount - self.allocated_amount)
+
+
+class CommissionPayoutLine(TimeStamped):
+    """تخصیص یک دریافت پورسانت به یک فروش مشخص؛ مانده و وضعیت هر فروش از همین‌جا می‌آید."""
+
+    payout = models.ForeignKey(
+        CommissionPayout, on_delete=models.CASCADE, related_name="lines"
+    )
+    sale = models.ForeignKey(Sale, on_delete=models.PROTECT, related_name="commission_payout_lines")
+    amount = models.DecimalField(**MONEY)
+
+    class Meta:
+        ordering = ["payout__paid_at", "pk"]
+        verbose_name = "ردیف دریافت پورسانت"
+        verbose_name_plural = "ردیف‌های دریافت پورسانت"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["payout", "sale"], name="unique_payout_sale"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.payout_id} → فروش {self.sale_id}: {self.amount:,.0f}"
+
+
+class MoneyAccount(TimeStamped):
+    """حساب امانی مشترک: پولی که وارد این حساب می‌شود و بعد به چند جا منتقل می‌شود."""
+
+    DEFAULT_NAME = DEFAULT_TRUST_ACCOUNT
+
+    name = models.CharField(max_length=120, unique=True)
+    note = models.TextField(blank=True)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "حساب امانی"
+        verbose_name_plural = "حساب‌های امانی"
+
+    def __str__(self) -> str:
+        return self.name
+
+    @classmethod
+    def load(cls) -> "MoneyAccount":
+        obj = cls.objects.filter(active=True).order_by("pk").first()
+        if obj:
+            return obj
+        obj, _ = cls.objects.get_or_create(
+            name=cls.DEFAULT_NAME,
+            defaults={"note": "حساب واسط واریز مشتری‌ها و انتقال‌ها"},
+        )
+        return obj
+
+
+class MoneyMovement(TimeStamped):
+    """یک حرکت پول در حساب امانی: واریز مشتری یا انتقال از حساب."""
+
+    class Direction(models.TextChoices):
+        IN = "in", "واریز مشتری به حساب"
+        OUT = "out", "انتقال از حساب"
+        DEBT = "debt", "طلب من از او (او به من بدهکار است)"
+        PAID = "paid", "دریافت از طلب او"
+
+    class Method(models.TextChoices):
+        POS = "pos", "کارت‌خوان (پوز)"
+        CASH = "cash", "نقدی"
+        CARD_TO_CARD = "card_to_card", "کارت به کارت"
+        TRANSFER = "transfer", "انتقال بانکی"
+        CHEQUE = "cheque", "چک"
+
+    class Category(models.TextChoices):
+        OTHER = "other", "سایر"
+        CASH_DEBT = "cash_debt", "بدهی نقدی"
+        PRIOR_DEBT = "prior_debt", "بدهی قبلی"
+        TOWER_COMMISSION = "tower_commission", "پورسانت برج"
+        CARD_PAYMENT = "card_payment", "پرداخت کارت به‌جای من"
+
+    account = models.ForeignKey(
+        MoneyAccount, on_delete=models.PROTECT, related_name="movements"
+    )
+    direction = models.CharField(max_length=4, choices=Direction.choices)
+    person = models.ForeignKey(
+        Customer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="money_movements",
+        verbose_name="شخص (مشتری)",
+    )
+    person_name = models.CharField(
+        max_length=160, blank=True, verbose_name="نام شخص (اگر مشتری نیست)"
+    )
+    amount = models.DecimalField(
+        **MONEY, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    method = models.CharField(max_length=15, choices=Method.choices, default=Method.POS)
+    movement_date = models.DateField(default=timezone.localdate, verbose_name="تاریخ")
+    reference = models.CharField(max_length=100, blank=True)
+    note = models.TextField(blank=True)
+    category = models.CharField(
+        max_length=20, choices=Category.choices, default=Category.OTHER, verbose_name="دسته"
+    )
+    needs_review = models.BooleanField(
+        default=False,
+        verbose_name="نیازمند تأیید",
+        help_text="ماهیت این تراکنش روشن نیست و نباید در ماندهٔ قطعی حساب شود.",
+    )
+
+    class Meta:
+        ordering = ["-movement_date", "-pk"]
+        verbose_name = "حرکت حساب امانی"
+        verbose_name_plural = "حرکت‌های حساب امانی"
+        indexes = [
+            models.Index(fields=["account", "movement_date"]),
+            models.Index(fields=["direction"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_direction_display()} {self.amount:,.0f} — {self.person_label}"
+
+    @property
+    def person_label(self) -> str:
+        if self.person_id:
+            return self.person.name
+        return (self.person_name or "").strip() or "بدون نام"
+
+    @property
+    def person_key(self) -> str:
+        if self.person_id:
+            return f"customer:{self.person_id}"
+        return f"name:{name_key(self.person_name)}"
+
+    @property
+    def signed_amount(self) -> Decimal:
+        """تأثیر روی ماندهٔ نقدی حساب؛ طلب و دریافت از طلب پول حساب را جابه‌جا نمی‌کنند."""
+        if self.direction == self.Direction.IN:
+            return self.amount
+        if self.direction == self.Direction.OUT:
+            return -self.amount
+        return Decimal("0.00")
 
 
 class AiProfile(TimeStamped):

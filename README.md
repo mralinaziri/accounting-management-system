@@ -1,401 +1,329 @@
-# حساب‌درای شخصی فروشگاه لوازم خانگی
+# Hesabdar — Accounting Management System for Appliance Stores
 
-نرم‌افزار حسابداری **آفلاین و محلی** برای کارمند یک فروشگاه لوازم خانگی: دفتر فروش، پورسانت، اقساط، پرداخت‌های پوز و مشتری‌ها — با رابط فارسی و راست‌به‌چپ، تاریخ شمسی، ساعت تهران و واحد تومان.
+An offline-first, single-user accounting application for an appliance store:
+sales invoices, commissions, installments, cheques, customer payments, a shared
+trust account and reports — with a Persian right-to-left interface, Jalali dates,
+Tehran time and Toman currency.
 
-هوش مصنوعی **اختیاری** است و فقط برای خواندن عکس دفتر/رسید و پیش‌نویس سریع استفاده می‌شود. تمام محاسبات مالی در بک‌اند با `Decimal` انجام می‌شود و هیچ عددی توسط هوش مصنوعی محاسبه نمی‌شود.
+The optional AI assistant reads photos of a ledger page, scans payment receipts and
+drafts a quick entry from text or voice. **Money is never calculated by the AI**:
+every amount is computed in the backend with `Decimal`, reviewed and confirmed by
+the user.
 
-- بک‌اند: Django 5.1 + SQLite (بدون سرور جدا، بدون حساب کاربری)
-- داده‌ها: `data/hesabdar.sqlite3` و عکس‌ها در `data/media/`
-- بدون اینترنت: همه بخش‌های ثبت دستی، گزارش، پورسانت، اقساط و پشتیبان‌گیری کار می‌کنند
-- اینترنت فقط برای فراخوانی سرویس هوش مصنوعی (یا مدل محلی) لازم است
+- Backend: Django 5.1 + SQLite (no separate server, no cloud account)
+- Data: `<DATA_DIR>/hesabdar.sqlite3` and images in `<DATA_DIR>/media/`
+- Without internet every manual feature works: sales, reports, commission,
+  installments, backups
+- Internet is needed only for the optional AI endpoint or for sending through a
+  messaging bot
 
----
+<div dir="ltr">
 
-## ۰) نسخه دسکتاپ (نصب‌شده روی همین سیستم)
+**Persian guide:** [README.fa.md](README.fa.md) · **Docs:** [architecture](docs/architecture.md) ·
+[database](docs/database.md) · [installation](docs/installation.md) ·
+[configuration](docs/configuration.md) · [roadmap](docs/development-roadmap.md)
 
-برنامه به‌صورت یک **اپلیکیشن ویندوزی** نصب شده است: پنجره بومی WebView2 بدون نوار آدرس یا تب مرورگر.
+</div>
 
-| مورد | مسیر / توضیح |
+> **Screenshots are intentionally not bundled.** The original captures contained a
+> real store's amounts, so they are not published. Seed demo data and add your own
+> screenshots after reading `docs/installation.md`.
+
+## Features
+
+### Sales and invoicing
+
+- Register a sale with customer, phone, seller (mine/partner), product or free text,
+  model, total, Jalali date and time, cash or installment plan and status
+  (active / corrected / returned).
+- Multi-item invoices: every line has a product, model, quantity, unit price and
+  discount; the invoice has its own discount and an automatic
+  `<Jalali year>-<number>` invoice number (or a manual one).
+- Add a new customer inside the sale form (name, phone, national code, optional
+  postal code, address); an existing name/phone is reused instead of duplicated.
+- Save an unknown product once into the catalog and suggest its last selling price
+  and catalog price, editable per line.
+- A5 invoice print with two copies on A4: a filled buyer copy and an empty seller
+  copy; a proforma version and a print-friendly commission statement.
+- Send the invoice PDF to a customer through a Rubika bot when the customer has a
+  `chat_id`; PDF rendering uses the installed Edge/Chrome.
+- Partial or full sale return with commission reversal; a return never deletes the
+  original document.
+
+### Commissions
+
+- Commission is calculated per sale and **stored on that sale**: rate, reason,
+  base type and amount, reversed amount and the operating mode at registration.
+- Two rates in Settings: partner sales (default 1%) and my own sales (default 3%);
+  the rate depends only on the invoice seller, not on the weekday.
+- Commission becomes due at the end of the month after the sale month and is
+  reminded from that date; the current unfinished month is not reminded.
+- Record a commission receipt fully or partially (`CommissionPayout` +
+  `CommissionPayoutLine`); a payout line cannot exceed a sale's remaining amount.
+- Always show total / received / outstanding commission; a rate change affects only
+  future sales.
+
+### Payments, installments and cheques
+
+- Payments for a customer, linked or unlinked to a sale, with method (POS, cash,
+  card-to-card, cheque, transfer), POS or receiving account, reference, note and
+  receipt attachment.
+- POS device list, and a daily POS reconciliation per terminal.
+- Installment sales with a down payment, a monthly Jalali schedule and partial or
+  full payment per installment, with manual or automatic allocation.
+- Received cheques: number, bank, amount, cheque date, linked sale and deposit
+  account; a cheque is not cash until deposited, and "deposit" creates a real
+  payment with method *cheque*; return and cancel-deposit are supported.
+- Owner debts (`MyInstallment`): installments I must pay, with creditor, amount,
+  Jalali due date, paid amount and status.
+- Duplicate-payment warning (same customer, amount and day), overpayment
+  confirmation, and consistency warnings when the installment total does not match
+  the sale balance.
+
+### Shared trust account
+
+- A shared account for money customers pay in and money moved out afterwards, with
+  the balance after each movement and separate per-person balances.
+- Customer deposits, transfers and receivables are kept apart from sale payments and
+  commission settlements.
+- Every movement is audited; deleting one requires confirmation.
+
+### Optional AI
+
+- **Batch photo import of ledger pages**: upload pages, extract structured JSON, and
+  review with the photo on one side and editable rows on the other; zoom, duplicate
+  detection, per-row or bulk confirmation, and a link from each created record back
+  to its page.
+- **Receipt scan** to prefill a payment (amount, date, time, bank/POS, reference),
+  always confirmed by the user.
+- **Quick entry from text or voice**: browser Persian speech recognition or the AI
+  transcription endpoint turns speech into text, then a preview to confirm
+  (e.g. "28 million for Mrs. Ahmadi, 10 million to POS, the rest in 2 installments").
+- **Guarded self-healing assistant** that explains problems and proposes fixes.
+- Prompts forbid returning a full card number, CVV2 or password, and the client
+  strips those keys from responses.
+
+### Messaging
+
+- Optional bot broadcast through Rubika, then Telegram, then Bale; each channel has
+  its own token in Settings and every customer needs a `chat_id`.
+- Sends happen one by one with a short delay, report each result, stop after three
+  consecutive failures, and log a summary in the audit history.
+
+### Reporting and controls
+
+- Dashboard: today's and this month's sales, commission total/received/outstanding,
+  customer debt, overdue installments.
+- Rule-based warnings without AI: payment without a sale, installment sale without a
+  schedule or with an inconsistent total, overdue installments, probable duplicate
+  payment.
+- Reports filtered by Jalali range, seller, customer, product/model, POS and sale
+  type; CSV export for sales, payments, customers and installments.
+- Audit log, trash with explicit purge, period locks, day close and POS closing.
+
+### Backup and restore
+
+- ZIP backup with the database, every image and a note; API keys and bot tokens can
+  be excluded on request.
+- Restore validates `db.sqlite3` inside the archive, keeps a safety copy of the
+  current database and requires full confirmation before replacing it.
+
+## Technology stack
+
+| Area | Technology |
 | --- | --- |
-| میانبر | دسکتاپ → «حساب‌درای شخصی» و منوی شروع → «حساب‌درای شخصی» |
-| محل نصب | `%LOCALAPPDATA%\Programs\Hesabdar` |
-| داده‌ها | `%LOCALAPPDATA%\Hesabdar` (دیتابیس، عکس‌ها، لاگ) |
-| فایل نصب | `dist/Hesabdar-Setup.exe` |
-| نسخه پرتابل | `dist/Hesabdar-Portable-1.0.0.zip` |
+| Language | Python 3.11+ |
+| Web framework | Django 5.1 |
+| Database | SQLite (Django ORM) |
+| Dates | Jalali via `jdatetime`, Tehran timezone |
+| Images | Pillow (compression before AI upload) |
+| Desktop shell | pywebview / WebView2, packaged with PyInstaller |
+| Frontend | Django templates, Jinja-like template tags, plain CSS/JS |
+| Tests | Django test runner (`unittest`) |
 
-- نصب در پوشه کاربر انجام می‌شود و **به Administrator نیاز ندارد**.
-- حذف برنامه: منوی شروع → «حذف برنامه». داده‌ها به‌صورت پیش‌فرض باقی می‌مانند؛ برای حذف داده‌ها `uninstall.ps1 -PurgeData` را اجرا کنید.
-- فقط یک نمونه از برنامه هم‌زمان اجرا می‌شود؛ اجرای دوباره، پنجره همان نمونه را نشان می‌دهد.
-- خروجی CSV و پشتیبان ZIP در نسخه دسکتاپ مستقیماً در پوشه **Downloads** ذخیره می‌شود (WebView2 دیالوگ دانلود ندارد) و مسیر فایل نمایش داده می‌شود.
-- داده نمونه در نسخه نصب‌شده وجود ندارد؛ از تنظیمات → «داده‌های آزمایشی» می‌توانید بسازید یا حذف کنید.
-- لاگ خطاها: `%LOCALAPPDATA%\Hesabdar\hesabdar.log`
+## Requirements
 
-### ساخت دوباره فایل نصبی
+- Python 3.11 or newer (developed on 3.12).
+- Optional desktop build: Windows with WebView2, and Edge/Chrome for invoice PDFs.
 
-```bash
-.venv/Scripts/python.exe -m pip install -r requirements-desktop.txt
-.venv/Scripts/python.exe scripts/make_icon.py
-.venv/Scripts/python.exe -m PyInstaller Hesabdar.spec --noconfirm --clean
-.venv/Scripts/python.exe -m PyInstaller --noconfirm --onefile --windowed --name Hesabdar-Setup \
-  --icon assets/hesabdar.ico --add-data "dist/Hesabdar;app" \
-  --add-data "installer/uninstall.ps1;." --add-data "installer/Uninstall.cmd;." \
-  installer/setup.py
-```
-
-نصب بدون پنجره (مثلاً روی سیستم دیگر): `Hesabdar-Setup.exe --silent`
-
-> فایل نصبی امضای دیجیتال ندارد. اگر آن را از اینترنت دریافت کردید و SmartScreen هشدار داد، فقط در صورت اطمینان از منبع ادامه دهید.
-
----
-
-## ۱) فرض‌ها و سؤال‌های مهم (پاسخ‌ها با پیش‌فرض منطقی)
-
-این‌ها نقاطی هستند که بدون پاسخ شما با پیش‌فرض اجرا شده‌اند و همه از تنظیمات قابل تغییرند:
-
-| موضوع | پیش‌فرض انتخاب‌شده | چطور تغییر می‌کند |
-| --- | --- | --- |
-| پورسانت | هر فروش ۱٪؛ فروش خودم ۳٪ کل (حالت «جایگزین») | نرخ‌ها در تنظیمات قابل تغییرند |
-| تأیید حالت پورسانت | تا وقتی در تنظیمات تیک تأیید زده نشود، داشبورد هشدار می‌دهد | تنظیمات → «تأیید حالت پورسانت» |
-| مبنای پورسانت | مبلغ کل فروش | تنظیمات → «مبالغ وصول‌شده» (روی فروش‌های جدید) |
-| واحد پول | تومان | تنظیمات → ریال (تبدیل ۱۰:۱ فقط در ورودی‌های AI/دستی) |
-| هویت «خودم» | یک فروشنده با تیک «خودم هستم» که خودتان در تنظیمات می‌سازید (نمونه آزمایشی هم دارد) | تنظیمات → فروشنده‌ها |
-| سال تاریخ‌های کوتاه | اگر سال حذف شده باشد، سال شمسی **جاری** در نظر گرفته می‌شود (مثل ۱۱/۲۵) | در صفحه بازبینی قابل اصلاح است |
-| اقساط | مبلغ مساوی، سررسید ماهانه شمسی؛ اختلاف گرد کردن روی قسط آخر | فعلاً ثابت است (بدون سود/جریمه دیرکرد) |
-| برگشت فروش | برگشت کامل (نه برگشت یک قلم کالا) | در نسخه بعدی |
-| خروجی «اکسل» | CSV با BOM که در Excel فارسی درست باز می‌شود | فعلاً xlsx ندارد |
-| ورود/رمز | برنامه تک‌کاربره و محلی است و ورود ندارد | در صورت نیاز به چند کاربر، تصمیم شما لازم است |
-| ارسال پیامک/واتساپ | فقط **تولید متن آماده** و کپی؛ ارسال خودکار انجام نمی‌شود | اتصال به سرویس پیامک تصمیم شماست |
-
-اگر پاسخ شما با این پیش‌فرض‌ها متفاوت است، همه موارد بالا (به‌جز برگشت جزئی و xlsx) از رابط کاربری قابل تغییرند.
-
-**سؤال‌هایی که برای نسخه بعد لازم دارم:** آیا مبنای پورسانت باید وصولی باشد؟ آیا چند نفر با این برنامه کار می‌کنند (نیاز به ورود و سطح دسترسی)؟ آیا برگشت جزئی کالا لازم است؟ آیا ارسال خودکار یادآوری قسط به واتساپ/ایتا لازم است؟
-
----
-
-## ۲) امکانات
-
-### فروش و پورسانت
-- ثبت فروش با مشتری، شماره تماس، فروشنده (خودم/همکار)، کالا از لیست یا دستی، مدل، مبلغ کل، تاریخ و ساعت شمسی، نقدی/اقساطی، وضعیت (فعال/اصلاح‌شده/برگشت‌خورده)، توضیحات و پیوست عکس.
-- **افزودن مشتری در همان صفحه فروش:** نام، تلفن، کد ملی، کد پستی و آدرس مشتری را همان‌جا وارد کنید؛ اگر مشتری با همان نام/تلفن نبود، خودکار ساخته می‌شود. انتخاب مشتری قبلی هم اختیاری است.
-- **چاپ فاکتور A5:** دکمه «ذخیره و چاپ فاکتور A5» فروش را ذخیره می‌کند و یک برگ A4 شامل دو نسخه A5 می‌آورد: بالا نسخه خریدار (پرشده) و پایین نسخه فروشنده (خالی برای تکمیل دستی).
-- محاسبه پورسانت در بک‌اند؛ نرخ، مبنا و مبلغ پورسانت **روی همان فروش ذخیره می‌شود** تا تغییر تنظیمات، تاریخچه را تغییر ندهد.
-- قاعده پورسانت: ۱٪ روی فروش هر کس و **۳٪ کل** روی فروش خودم، با مبنای «کل فروش» یا «وصول‌شده».
-- برگشت فروش با تأیید صریح: پورسانت برگشتی جدا ثبت و در صورت‌حساب کسر می‌شود.
-- ثبت دریافت پورسانت از فروشگاه (تسویه) و نمایش همیشگی «پورسانت کل / دریافت‌شده / مانده طلب».
-- صورت‌حساب پایان ماه قابل چاپ/PDF (از چاپ مرورگر) و خروجی CSV.
-
-### پرداخت، اقساط و پوز
-- پرداخت با مشتری، فروش مرتبط یا «مرتبط‌نشده»، مبلغ، تاریخ و ساعت دقیق شمسی، روش (پوز/نقدی/کارت‌به‌کارت/چک/انتقال)، پوز یا حساب دریافت‌کننده، شماره پیگیری، توضیحات و عکس رسید.
-- مدیریت لیست پوزها در تنظیمات (مثلاً پوز ملت، پوز رفاه).
-- فروش اقساطی با پیش‌پرداخت و جدول اقساط ماهانه شمسی؛ پرداخت کامل/جزئی هر قسط، تخصیص دستی به یک قسط یا تخصیص خودکار به قدیمی‌ترین اقساط.
-- نمایش پرداخت‌شده، مانده بدهی مشتری، اقساط سررسیدگذشته و پرداخت‌شده جزئی.
-- هشدار ناسازگاری جمع اقساط با مانده فروش و جلوگیری از دوباره‌شماری پرداخت‌ها.
-- **اقساط من**: ثبت اقساطی که خودم باید بپردازم (بابت، طلبکار، مبلغ، سررسید شمسی)، ساخت چند قسط ماهانه پشت سر هم، ثبت پرداخت/برگشت پرداخت، نمایش مانده، سررسیدگذشته و نزدیک‌ترین سررسید.
-- **چک‌های دریافتی**: ثبت چک مشتری (شماره، بانک، مبلغ، تاریخ چک، فروش مرتبط، حساب واریز)؛ چک تا زمان واریز پول حساب نمی‌شود و با دکمه «واریز به حساب» یک پرداخت واقعی با روش «چک» می‌سازد و به اقساط همان فروش تخصیص می‌یابد. ثبت «برگشتی» و «لغو واریز» (با برگشت پرداخت) هم موجود است.
-
-### هوش مصنوعی (اختیاری)
-- تنظیمات کامل بدون دست زدن به کد: Base URL سازگار OpenAI، کلید API، نام مدل، مدل تصویری، دستورالعمل تکمیلی.
-- دکمه «تست اتصال» برای متن و تصویر با پیام فارسی برای کلید اشتباه، مدل بدون Vision، قطع ارتباط و Timeout.
-- کلید پس از ذخیره ماسک می‌شود، در لاگ چاپ نمی‌شود و در پشتیبان (به‌صورت پیش‌فرض) نیست.
-- **ورود دسته‌ای عکس دفتر**: آپلود چند عکس، استخراج ساختاریافته JSON، صفحه بازبینی با عکس یک طرف و ردیف‌های قابل ویرایش طرف دیگر، بزرگ‌نمایی عکس، تشخیص تکرار، تأیید تکی/دسته‌ای و ثبت نهایی.
-- عکس صفحه به رکوردهای ساخته‌شده از آن صفحه متصل می‌ماند.
-- **اسکن رسید پوز** برای پیش‌پر کردن فرم پرداخت (مبلغ، تاریخ، ساعت، بانک/پوز، شماره پیگیری) — همیشه با تأیید شما.
-- **ثبت سریع صوتی و متنی**: با میکروفن صحبت کنید؛ تشخیص گفتار فارسی مرورگر یا تبدیل گفتار سرویس AI، متن را در کادر می‌نویسد و سپس همان پیش‌نمایش تأیید ساخته می‌شود («۲۸ تومن به خانم احمدی، ۱۰ تومن پوز ملت، بقیه ۲ قسط»).
-- یادآوری قسط با متن آماده محلی + بازنویسی محترمانه اختیاری با AI.
-
-### گزارش و کنترل خطا
-- داشبورد: فروش امروز/این ماه، وصولی، پورسانت کل/دریافت‌شده/مانده، ته‌حساب پوز امروز، اقساط معوق.
-- هشدارهای قاعده‌محور (بدون AI): پرداخت بدون فروش، فروش اقساطی بدون جدول یا با جمع ناسازگار، اقساط معوق، احتمال پرداخت تکراری.
-- گزارش‌ها با فیلتر بازه شمسی، فروشنده، مشتری، کالا/مدل، پوز و نوع فروش (خودم/دیگران) و خروجی CSV فروش، پرداخت، مشتری و اقساط.
-- ته‌حساب پوز به تفکیک دستگاه برای مقایسه شبانه با برگه دستگاه.
-
-### امنیت، تاریخچه و پشتیبان
-- تاریخچه تغییرات (Audit Log) برای ایجاد/ویرایش/برگشت فروش و پرداخت و ثبت اینکه رکورد با AI استخراج و توسط کاربر تأیید شده است.
-- تأیید صریح پیش از برگشت فروش/پرداخت، حذف صفحه بازبینی و بازیابی پشتیبان.
-- عدم ذخیره رمز، CVV2 یا شماره کامل کارت؛ پرامپت‌ها هم استخراج آن را ممنوع می‌کنند.
-- پشتیبان ZIP شامل دیتابیس + همه عکس‌ها، با گزینه حذف کلید API؛ بازیابی با هشدار کامل و نسخه ایمنی.
-
----
-
-## ۳) نصب و اجرا
-
-نیازمندی: **Python 3.11 یا بالاتر** (روی این سیستم 3.12 استفاده شده است).
-
-### ویندوز (Git Bash / PowerShell)
+## Quick start
 
 ```bash
-cd "E:/Work/حسابدرای شخصی"
+git clone <your-repository-url> accounting-management-system
+cd accounting-management-system
 
-# فقط بار اول: ساخت محیط مجازی
 python -m venv .venv
+# Windows Git Bash:      source .venv/Scripts/activate
+# Windows PowerShell:    .venv\Scripts\Activate.ps1
+# macOS / Linux:         source .venv/bin/activate
 
-# نصب وابستگی‌ها
-.venv/Scripts/python.exe -m pip install -r requirements.txt
-
-# ساخت دیتابیس
-.venv/Scripts/python.exe manage.py migrate
-
-# (اختیاری) داده نمونه آزمایشی
-.venv/Scripts/python.exe manage.py seed_demo
-
-# اجرا
-.venv/Scripts/python.exe manage.py runserver 127.0.0.1:8000
-```
-
-در PowerShell همین دستورها با `.venv\Scripts\python.exe` کار می‌کنند. اگر محیط مجازی را فعال کنید (`source .venv/Scripts/activate` در Git Bash یا `.venv\Scripts\activate` در PowerShell/CMD)، کافی است `python manage.py runserver` بنویسید.
-
-### macOS / Linux
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
 pip install -r requirements.txt
 python manage.py migrate
-python manage.py seed_demo      # اختیاری
 python manage.py runserver 127.0.0.1:8000
 ```
 
-سپس در مرورگر باز کنید: **http://127.0.0.1:8000**
+Open <http://127.0.0.1:8000/>. On Windows without activating the environment,
+replace `python` with `.venv/Scripts/python.exe`.
 
-> آدرس را روی `127.0.0.1` نگه دارید؛ این برنامه برای استفاده محلی و تک‌کاربره طراحی شده و ورود/رمز ندارد. در شبکه باز کردن آن بدون احراز هویت، امن نیست.
-
-### داده نمونه آزمایشی
-
-`seed_demo` چند فروش، پرداخت، فروش اقساطی با قسط معوق، پرداخت مرتبط‌نشده و یک تسویه پورسانت می‌سازد. همه نام‌ها «(آزمایشی)» دارند و هر مشتری/کالا در فیلد توضیحات با «آزمایشی» علامت خورده است.
+Optional demo data (every row is labelled "demo" and can be removed again):
 
 ```bash
-.venv/Scripts/python.exe manage.py seed_demo --force   # بازسازی
-.venv/Scripts/python.exe manage.py seed_demo --purge   # حذف فقط داده آزمایشی
+python manage.py seed_demo
+python manage.py seed_demo --purge
 ```
 
-پیش از استفاده واقعی، `--purge` را اجرا کنید.
+## Database setup
 
----
+- The database is created by `python manage.py migrate`
+  (`data/hesabdar.sqlite3` by default, or `<HESABDAR_DATA_DIR>/hesabdar.sqlite3`).
+- A fresh database contains **no** customers, invoices, users or credentials; only
+  neutral defaults (one settings row, one trust account, one "my" seller, one
+  partner seller).
+- Migrations `0001`–`0025` are versioned; `0024` converts the legacy installment
+  owner value and `0025` aligns the commission-mode default. A pending migration is
+  preceded by an automatic backup in the desktop build.
+- Demo data is always labelled, so it can be purged without touching real rows.
 
-## ۴) راه‌اندازی هوش مصنوعی
+## Configuration
 
-1. در منو بروید به **تنظیمات AI**.
-2. مقادیر را پر کنید:
+Configuration has two layers, and **nothing personal is compiled into the source**.
 
-| فیلد | نمونه OpenAI | نمونه OpenRouter | نمونه Ollama محلی |
-| --- | --- | --- | --- |
-| Base URL | `https://api.openai.com/v1` | `https://openrouter.ai/api/v1` | `http://127.0.0.1:11434/v1` |
-| API Key | `sk-...` | `sk-or-...` | مقدار دلخواه مثل `local` |
-| Model | `gpt-4o-mini` | `openai/gpt-4o-mini` | `llama3.1` |
-| Vision Model | `gpt-4o-mini` | مدل vision انتخابی | `llava` یا مدل بینایی محلی |
-| مدل تبدیل گفتار | `whisper-1` | مدل audio سازگار | اگر پشتیبانی نمی‌شود، از تشخیص گفتار مرورگر استفاده کنید |
+### Environment variables
 
-3. اگر مدل تصویری خالی بماند، همان مدل اصلی برای عکس استفاده می‌شود؛ برای خواندن عکس، مدل باید Vision باشد.
-4. «دستورالعمل تکمیلی» را برای اصطلاحات مغازه بنویسید. مثال: «پوزهای ما: ملت و رفاه. فروشنده‌های همکار: رضا، مهدی.»
-5. دکمه **تست اتصال** را بزنید. نتیجه هم برای متن و هم برای تصویر نمایش داده می‌شود.
+Copy `.env.example` to `.env` (untracked) or set them in the operating system.
+Full reference: `docs/configuration.md`.
 
-### چت عیب‌یاب و تعمیر خودکار (Self-Healing AI)
-از منوی **چت عیب‌یاب** («هوشمند و داده» → «چت عیب‌یاب») مشکل برنامه را فارسی بنویسید. عیب‌یاب وضعیت سلامت را می‌بیند:
+| Variable | Purpose |
+| --- | --- |
+| `HESABDAR_DATA_DIR` | database, media and backup folder |
+| `HESABDAR_DEBUG` | `1` for development (`0` by default) |
+| `HESABDAR_SECRET_KEY` | session key; a random key is generated once when empty |
+| `HESABDAR_DESKTOP` | `1` only for the packaged desktop window |
+| `HESABDAR_STORE_NAME` / `_PHONE` / `_ADDRESS` | neutral store defaults for a fresh install |
+| `HESABDAR_OWNER_SELLER` / `_PARTNER_SELLER` | neutral seller defaults for a fresh install |
+| `HESABDAR_TRUST_ACCOUNT` | neutral trust-account name for a fresh install |
+| `HESABDAR_AI_TIMEOUT` / `_AI_QUICK_TIMEOUT` | AI request timeouts in seconds |
 
-- سلامت دیتابیس (`PRAGMA integrity_check`، کلیدهای خارجی)، مهاجرت‌های جامانده، وضعیت و سلامت پشتیبان‌ها، عکس‌های یتیم/گم‌شده، مغایرت جمع اقساط و تخصیص پرداخت‌ها، تنظیمات ناقص و خطاهای آخر فایل `hesabdar.log`.
-- ابزارهای تعمیر (دکمه جدا): `integrity_check`، `safety_backup`، `run_migrations`، `repair_backups`، `cleanup_orphan_media`، `fix_installment_totals`، `fix_payment_allocations`، `rebuild_settings`.
-- هر ابزار تعمیری پیش از اجرا یک **پشتیبان ایمنی** کامل می‌سازد، نتیجه را در **تاریخچه تغییرات** ثبت می‌کند و فقط عکس‌های بدون ارجاع را پاک می‌کند. این ابزارها مبلغ یا پورسانت را دوباره محاسبه نمی‌کنند.
-- برای این چت همان تنظیمات AI (Base URL، کلید API و نام مدل) لازم است؛ بدون کلید، چت پیام راهنما می‌دهد و بقیه برنامه آفلاین کار می‌کند.
+### In-app settings
 
-پس از **بازیابی**، پوشه عکس‌ها کامل با عکس‌های همان پشتیبان جایگزین می‌شود (عکس‌های قدیمی باقی نمی‌مانند) و مهاجرت‌های جامانده همان لحظه اجرا می‌شوند؛ نیازی به بستن و باز کردن دوباره برنامه نیست.
+Everything a store should customize is in **Settings**:
 
-### ثبت صوتی
-از منوی **ثبت صوتی / سریع**، دکمه **شروع گفتار** را بزنید و مثل دفترچه صحبت کنید:
-- در Chrome/Edge، تشخیص گفتار فارسی مستقیماً در مرورگر انجام می‌شود (ممکن است به اینترنت نیاز داشته باشد).
-- اگر مرورگر/WebView از Web Speech پشتیبانی نکند، صدا ضبط و با مدل «تبدیل گفتار» به متن تبدیل می‌شود.
-- متن شنیده‌شده در همان کادر قابل ویرایش است. با گزینه «پیش‌نمایش خودکار»، بعد از پایان گفتار همان جریان تأیید قبلی اجرا می‌شود.
-- هیچ رکوردی با صرف گفتار ساخته نمی‌شود؛ ابتدا پیش‌نمایش و سپس تأیید شما لازم است.
-- اجازه میکروفن را در ویندوز/مرورگر بدهید و عبارت‌ها را شفاف بگویید: نام مشتری، کالا، مبلغ، پوز و تعداد اقساط.
+- Store name, phone, address, logo/colours and invoice footer.
+- Currency (Toman/Rial), date format (Jalali) and invoice numbering.
+- Operating mode (`seller` or `owner`) with a confirmation tick and an audit entry.
+- Commission rates, mode and base, plus the recalculation preview.
+- Sellers (mark "my own" and add partners by their real names).
+- POS devices, payment methods and cheque accounts.
+- Follow-up/reminder window for due installments.
+- Rubika, Telegram and Bale bot tokens (masked after saving).
+- AI: **Base URL, API key, model name, vision model, transcription model,
+  extra prompt**, with a "Test connection" button.
 
-نکته‌های امنیتی:
-- کلید فقط در دیتابیس محلی ذخیره می‌شود و در UI ماسک است؛ در لاگ‌ها چاپ نمی‌شود.
-- عکس، متن و صدای ضبط‌شده برای پردازش به همان سرویسی می‌رود که آدرس داده‌اید. برای داده حساس از مدل محلی استفاده کنید.
-- زمان انتظار پیش‌فرض ۵۵ ثانیه است. برای تغییر، متغیر محیطی `HESABDAR_AI_TIMEOUT` را قبل از اجرا تنظیم کنید.
-- اگر کلید یا سرویس خطا بدهد، فقط همان عملیات متوقف می‌شود و بقیه برنامه آفلاین کار می‌کند.
+The AI endpoint must be OpenAI-compatible: the app calls
+`<base_url>/chat/completions` and `<base_url>/audio/transcriptions` with a bearer
+token. Any provider that follows that contract can be used; no key or model name
+is hardcoded.
 
----
+## Customization checklist
 
-## ۵) ورود دفترهای قدیمی از روی عکس
+1. Settings → store identity and invoice footer.
+2. Settings → operating mode and commission rates (tick the confirmation).
+3. Settings → sellers: mark your own seller and add partners.
+4. Settings → POS devices and cheque accounts.
+5. Settings → AI (optional): Base URL, API key, model, vision model; test it.
+6. Settings → messengers (optional): add a bot token per channel.
 
-1. **ورود از عکس → آپلود صفحه جدید**.
-2. یک یا چند عکس صفحه را انتخاب کنید (هر بار حداکثر ۱۲ عکس). پردازش بلافاصله انجام می‌شود و ممکن است چند ثانیه طول بکشد؛ صفحه را نبندید.
-3. در لیست صفحه‌ها، صفحه را باز کنید: **عکس در یک سمت و ردیف‌های استخراج‌شده در سمت دیگر**.
-4. برای هر ردیف:
-   - برچسب «نیازمند بررسی» یعنی AI مطمئن نبوده (مثلاً مبلغ «۲/۵۰۰» یا تاریخ بدون سال).
-   - قیمت تومان/ریال، مبلغ، تاریخ شمسی، نوع (فروش/پرداخت)، پوز، تعداد قسط و «تأیید با وجود تکرار» قابل ویرایش است.
-   - ردیف خط‌خورده یا اشتباه را «رد» یا «حذف» کنید.
-5. «ذخیره و تأیید» هر ردیف، یا «تأیید همه ردیف‌های در انتظار».
-6. در پایان **«ثبت نهایی»** را بزنید. تا این لحظه هیچ فروش/پرداختی در دفتر اصلی ساخته نشده است.
-7. عکس صفحه به رکوردهای ساخته‌شده متصل می‌ماند؛ در جزئیات فروش، لینک «عکس صفحه دفتر» را می‌بینید.
-
-نکته‌ها:
-- عبارت‌های خودمانی دفتر («۲۸ تومن»، «۵ م») در پرامپت به «۲۸ میلیون تومان» تفسیر می‌شود؛ ولی هر مبلغی که مبهم بماند، خالی و با هشدار می‌ماند تا خودتان وارد کنید.
-- اگر اتصال قطع شود یا مدل پاسخ ندهد، صفحه با وضعیت «خطا» ذخیره می‌ماند و با دکمه **پردازش** دوباره تلاش می‌کنید.
-
-### خواندن سریع رسید پوز
-در فرم پرداخت، «خواندن از عکس رسید» را بزنید، عکس رسید/اسکرین‌شات واریز را بدهید. فرم با مبلغ، تاریخ، ساعت، نام پوز و شماره پیگیری پر می‌شود و **منتظر تأیید شما** می‌ماند. شماره کارت استخراج و ذخیره نمی‌شود؛ پیش از آپلود عکس، شماره کارت را بپوشانید.
-
----
-
-## ۶) پورسانت: جزئیات محاسبه
+## Project structure
 
 ```
-پورسانت = مبنای پورسانت × نرخ ذخیره‌شده روی فروش ÷ ۱۰۰
+.
+├── manage.py                  Django entry point
+├── desktop.py                 desktop shell (loopback server + native window)
+├── config/                    settings, URLs, WSGI
+├── ledger/                    domain app
+│   ├── models.py              data model and fixed per-record rules
+│   ├── services.py            the only place that calculates money
+│   ├── forms.py               input validation
+│   ├── views.py               request/response coordination
+│   ├── ai.py                  optional OpenAI-compatible client
+│   ├── import_service.py       photo import pipeline
+│   ├── backup.py              ZIP backup / restore
+│   ├── selfheal.py            guarded self-repair
+│   ├── jalali.py              Jalali calendar helpers
+│   ├── migrations/            0001–0025
+│   └── templates/             page templates
+├── templates/                 base layout
+├── static/                    CSS, JS, local fonts
+├── installer/                 Windows setup / uninstall
+├── scripts/                   maintenance helpers
+├── docs/                      English documentation (fa/ = Persian notes)
+├── requirements.txt
+└── requirements-desktop.txt
 ```
 
-- نرخ هنگام ثبت فروش از تنظیمات خوانده و **روی همان فروش ذخیره** می‌شود.
-- مبنا هنگام ثبت ذخیره می‌شود؛ «کل فروش» یا «مبالغ وصول‌شده».
-- حالت جایگزین (پیش‌فرض): هر فروش ۱٪؛ فروش خودم ۳٪ کل.
-- حالت جمع: هر فروش ۱٪؛ فروش خودم ۱٪ + ۳٪ = ۴٪ (اگر بعداً قاعده عوض شد).
-- حالت جایگزین: هر فروش ۱٪؛ فروش خودم فقط نرخ جدا (بدون جمع با پایه).
-- فروش برگشتی: `commission_reversed` پر می‌شود و «پورسانت خالص» صفر می‌شود.
-- «مانده طلب من» = پورسانت خالص کل − مجموع تسویه‌های دریافتی.
-- درصد سود فروشگاه از فرم فروش حذف شده و روی پورسانت اثری ندارد.
-- **زمان دریافت پورسانت:** پورسانت هر ماه اول ماه دوم بعد پرداخت می‌شود؛ مثال: پورسانت آبان، اول دی. این تاریخ روی هر فروش، در صورت‌حساب و به‌صورت یادآوری در داشبورد نمایش داده می‌شود.
+## Documentation
 
----
+| Document | Content |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | layers, non-negotiable money rules, flows |
+| [docs/database.md](docs/database.md) | models, invariants, migrations, backup |
+| [docs/installation.md](docs/installation.md) | install, run, desktop build, troubleshooting |
+| [docs/configuration.md](docs/configuration.md) | environment variables and every setting |
+| [docs/development-roadmap.md](docs/development-roadmap.md) | current state and next steps |
+| [README.fa.md](README.fa.md) | Persian guide |
+| [docs/fa/](docs/fa/) | Persian technical notes |
 
-## ۷) اقساط و پرداخت‌ها
-
-- در فرم فروش، «اقساطی» را انتخاب کنید، پیش‌پرداخت، تعداد اقساط و سررسید اولین قسط را بدهید. مبلغ اقساط از `مبلغ کل − پیش‌پرداخت` به‌صورت مساوی تقسیم می‌شود و اختلاف گرد کردن روی قسط آخر می‌آید.
-- پیش‌پرداخت به‌صورت یک پرداخت متصل به همان فروش ثبت می‌شود.
-- دکمه «پرداخت» کنار هر قسط، فرم پرداخت را برای همان قسط باز می‌کند؛ مبلغ کمتر = پرداخت جزئی، مبلغ کامل = تسویه قسط.
-- پرداخت بدون انتخاب قسط، به‌صورت خودکار از قدیمی‌ترین قسط شروع می‌شود.
-- پرداخت بدون فروش با برچسب «بدون فروش» در لیست و هشدار داشبورد نشان داده می‌شود و بعداً با «اتصال به فروش» به فروش همان مشتری وصل می‌شود.
-- پرداخت هم‌مبلغ برای یک مشتری در فاصله ۵ دقیقه، بدون تیک تأیید ثبت نمی‌شود؛ پرداخت بیشتر از مانده هم تأیید می‌خواهد.
-
-### اقساط خودم و چک‌های مشتری
-- **اقساط من** (منوی «اقساط من»): بدهی‌های اقساطی خودتان را ثبت کنید. با تعیین «چند قسط پشت سر هم» به‌صورت ماهانه شمسی ساخته می‌شوند (مثلاً ۶ قسط از سررسید اول). هر ردیف با «پرداخت شد» تسویه می‌شود و با «برگشت پرداخت» به حالت قبل برمی‌گردد؛ همه تغییرات در تاریخچه ثبت می‌شود.
-- **چک‌های دریافتی**: چک مشتری را با شماره، بانک، مبلغ، تاریخ چک و در صورت نیاز فروش مرتبط ثبت کنید. چک در فهرست «در دست» می‌ماند و جزو پول واریزشده حساب نمی‌شود؛ با «واریز به حساب» مبلغ به‌عنوان پرداخت (روش چک) در دفتر ثبت و به اقساط همان فروش تخصیص داده می‌شود و در وصولی/مانده مشتری اثر می‌گذارد. «لغو واریز» پرداخت را برگشت می‌دهد و چک را به حالت «در دست» برمی‌گرداند؛ «برگشتی» برای چک برگشتی است.
-
-### چاپ فاکتور A5 روی کاغذ A4
-- در فرم فروش، بعد از پر کردن اطلاعات، **«ذخیره و چاپ فاکتور A5»** را بزنید. فروش ذخیره می‌شود و صفحه فاکتور باز می‌شود و خودکار پنجره چاپ را می‌آورد.
-- در صفحه جزئیات فروش هم دکمه **«چاپ فاکتور A5»** وجود دارد.
-- هر برگ A4 دو نسخه A5 دارد: **بالا نسخه خریدار** با اطلاعات مشتری و کالا پر می‌شود؛ **پایین نسخه فروشنده** خالی می‌ماند تا دستی پر شود.
-- نام، تلفن و آدرس فروشگاه از **تنظیمات** خوانده و در سربرگ فاکتور چاپ می‌شود؛ کد ملی و کد پستی خریدار هم در همان فرم فروش وارد می‌شود.
-- در پنجره چاپ، کاغذ **A4**، جهت **عمودی** و حاشیه **None** را انتخاب کنید؛ گزینه Headers and footers را خاموش کنید.
-
----
-
-## ۸) گزارش‌ها و خروجی
-
-- **گزارش‌ها**: فیلتر بازه شمسی، فروشنده، مشتری، پوز، نوع فروش؛ جمع فروش/پرداخت، پرفروش‌ترین کالاها، فروش روزانه و ریز فروش/پرداخت.
-- **پورسانت من**: ریز فروش‌ها با نرخ، مبنا، پورسانت، برگشتی و **زمان دریافت هر ماه** + جدول یادآوری دریافت + ثبت تسویه + چاپ/PDF + CSV.
-- **ته‌حساب پوز**: جمع تراکنش‌ها به تفکیک هر پوز در بازه انتخابی.
-- خروجی‌ها CSV با BOM هستند و با دوبار کلیک در Excel فارسی درست باز می‌شوند.
-- برای PDF از «چاپ» مرورگر استفاده کنید (Ctrl+P) و «Save as PDF» را بزنید.
-- فاکتور فروش A5 از صفحه فروش یا لیست فروش‌ها با دکمه «چاپ» باز می‌شود.
-
----
-
-## ۹) پشتیبان‌گیری و بازیابی
-
-- **پشتیبان‌گیری** → «دانلود پشتیبان (بدون کلید API)» یا در صورت نیاز «دانلود با کلید API».
-- فایل ZIP شامل `db.sqlite3`، پوشه `media/` (عکس صفحات دفتر، رسیدها، پیوست فروش‌ها) و یک فایل توضیح است.
-- برای بازیابی: فایل ZIP را انتخاب کنید، تیک تأیید را بزنید و «بازیابی کامل» را بزنید. یک نسخه ایمنی از دیتابیس فعلی در `data/before-restore-<تاریخ>.sqlite3` ساخته می‌شود.
-- بعد از بازیابی، اگر صفحه به‌درستی باز نشد، سرور را ببندید و دوباره اجرا کنید.
-- فایل‌های ZIP ناامن (مسیر خارج از پوشه) و ZIP خراب رد می‌شوند.
-
-پیشنهاد: هر هفته یک پشتیبان بدون کلید بگیرید و در جای دیگری نگه دارید. دیتابیس و عکس‌ها فقط روی همین کامپیوتر هستند.
-
----
-
-## ۱۰) تست‌های خودکار
+## Testing
 
 ```bash
-.venv/Scripts/python.exe manage.py test
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test ledger
 ```
 
-۷۷ تست، بدون اینترنت و بدون کلید API (فراخوانی AI با Mock جایگزین می‌شود). تست‌های `tests.py` منطق مالی/امنیت، `test_phase1_pages.py` صفحه‌ها و فرم‌ها، `test_voice.py` ورودی صوتی و `test_sale_invoice.py` مشتری درون‌فرمی، فاکتور و زمان پورسانت را پوشش می‌دهند:
+The suite has 237 tests covering money rounding, the commission matrix, operating
+modes, installments, cheques, the trust account, imports, backup/restore, reports,
+messaging and AI error handling.
 
-- محاسبه پورسانت: ۱٪ دیگران و ۳٪ فروش خودم، ثابت‌ماندن نرخ قدیمی بعد از تغییر تنظیمات، مبنای وصولی.
-- برگشت فروش و اثر آن روی پورسانت و «مانده طلب».
-- تسویه پورسانت و کاهش مانده.
-- اقساط: تقسیم دقیق مبلغ، پیش‌پرداخت، پرداخت جزئی، تخصیص دستی، آزادسازی قسط بعد از برگشت پرداخت، جلوگیری از تخصیص بیشتر از مبلغ پرداخت.
-- پرداخت: جلوگیری از دوباره‌شماری و امکان تأیید صریح، اضافه‌پرداخت، پرداخت برای فروش مشتری دیگر، پرداخت مرتبط‌نشده، تشخیص هشدارها.
-- هوش مصنوعی (Mock): ردیف استخراجی تا تأیید در دفتر اصلی ذخیره نمی‌شود، مبلغ مبهم خالی و علامت‌دار می‌ماند، خطای سرویس صفحه را خراب نمی‌کند، ثبت دوباره ردیف ممکن نیست، JSON با ``` و متن اضافه پارس می‌شود.
-- پشتیبان: وجود دیتابیس و عکس‌ها، حذف کلید API در حالت امن، بازگردانی کامل، رد کردن ZIP خراب و ZIP با مسیر ناامن.
-- تاریخ شمسی و تبدیل مبالغ فارسی («۲۸ میلیون تومان»، «۵ م»، «۱۲ هزار»، «۲/۵۰۰» مبهم) و تبدیل ریال/تومان.
-- فرم کلید API: خالی گذاشتن کلید، کلید ذخیره‌شده را پاک نمی‌کند.
-- داده آزمایشی: ساخت داده نمونه، حذف فقط رکوردهای «آزمایشی» و نگه‌داشتن داده واقعی، و الزام تأیید برای حذف.
+## Desktop build (Windows)
 
-تست‌ها رابط کاربری/مرورگر را پوشش نمی‌دهند؛ ظاهر صفحه‌ها دستی بررسی نشده است.
-
----
-
-## ۱۱) ساختار پروژه
-
-```
-manage.py                    اجرای Django
-requirements.txt             Django، Pillow، jdatetime
-config/
-  settings.py                SQLite، Asia/Tehran، فارسی، مسیر data/ و media/
-  urls.py
-ledger/
-  models.py                  تنظیمات، فروشنده، مشتری، کالا، پوز، فروش، قسط مشتری،
-                             قسط شخصی، چک، پرداخت، تخصیص قسط، تسویه پورسانت، پروفایل AI،
-                             صفحه/ردیف ورود از عکس، بستن روز، قفل دوره، سطل بازیافت، AuditLog
-  services.py                همه محاسبات مالی (Decimal)، پورسانت، اقساط، پرداخت، هشدارها
-  ai.py                      کلاینت OpenAI سازگار، پرامپت‌ها، فشرده‌سازی عکس، تست اتصال
-  import_service.py          نرمال‌سازی خروجی AI، بازبینی، ثبت نهایی با تأیید
-  forms.py                   فرم‌ها و فیلد تاریخ شمسی
-  views.py                   داشبورد، فروش، پرداخت، اقساط، گزارش، AI، پشتیبان
-  backup.py                  ساخت/بازیابی ZIP دیتابیس و عکس‌ها
-  jalali.py                  تاریخ/ساعت شمسی و اعداد فارسی
-  templatetags/ledger_tags.py
-  management/commands/seed_demo.py
-  tests.py                   تست‌های منطق مالی، AI و پشتیبان
-  test_phase1_pages.py       تست صفحه‌ها، هشدارها و فرم‌های فاز ۱
-  test_voice.py              تست ورودی صوتی و تبدیل گفتار (Mock)
-  test_sale_invoice.py       تست مشتری درون‌فرمی، فاکتور A5 و زمان دریافت پورسانت
-  demo.py                    ساخت/حذف داده آزمایشی مشترک با صفحه تنظیمات
-  number_words.py، textnorm.py، warnings.py   کمک‌های ورودی و کنترل خطا
-templates/                   لایه RTL فارسی
-static/css/app.css           طراحی واکنش‌گرا موبایل/دسکتاپ
-static/js/app.js             بزرگ‌نمایی عکس، کپی متن، تأییدها
-data/                        دیتابیس و عکس‌ها (پشتیبان بگیرید)
+```bash
+pip install -r requirements-desktop.txt
+python -m PyInstaller Hesabdar.spec --noconfirm --clean
 ```
 
-> پوشه‌های `src/`، `dist/`، `node_modules/`، `package.json` و فایل‌های Vite مربوط به یک **نمونه اولیه React/IndexedDB** هستند که در این نسخه استفاده نمی‌شوند و می‌توانید حذفشان کنید. برنامه فعلی کاملاً Django است.
+Details, including the installer and uninstall commands, are in
+`docs/installation.md`.
 
----
+## Contributing
 
-## ۱۱٫۵) جلوگیری از خطا (فاز ۱)
+See [CONTRIBUTING.md](CONTRIBUTING.md). In short: one topic per branch against
+`main`, `Decimal` only on money paths, a test for every rule change, and no
+personal or real store data in code, tests, docs or issues.
 
-- **مبلغ به حروف:** زیر هر فیلد مبلغ (فروش، پرداخت، چک، قسط من، تسویه پورسانت) هم‌زمان با تایپ، عدد با جداکننده هزارگان و به حروف نمایش داده می‌شود: «۲٬۰۰۰٬۰۰۰ تومان — دو میلیون تومان». ورودی با ارقام فارسی، جداکننده یا کلمه «تومان» هم پذیرفته می‌شود.
-- **یکسان‌سازی متن فارسی:** «ي/ی»، «ك/ک»، ارقام فارسی/عربی/انگلیسی، نیم‌فاصله و فاصله اضافه در جست‌وجو و تطبیق نام یکی حساب می‌شوند؛ «احمدي» و «احمدی» یک نفر است.
-- **مشتری تکراری:** هنگام تایپ نام مشتری جدید، مشتری‌های مشابه (حتی با پیشوند «آقای/خانم» یا غلط املایی) پیشنهاد می‌شوند و ثبت بدون تأیید انجام نمی‌شود. برای ادغام دو مشتری از «مشتریان → ادغام مشتری» استفاده کنید؛ همه فروش‌ها، پرداخت‌ها، چک‌ها و ردیف‌های عکس منتقل و در تاریخچه ثبت می‌شود.
-- **هشدار قانون‌محور:** مبلغ پرت نسبت به قیمت‌های قبلی همان کالا/مدل، تاریخ آینده، پرداخت بیشتر از مانده و پرداخت هم‌مبلغ در چند دقیقه. هشدار جلوی ثبت را نمی‌گیرد؛ با تیک «بررسی کردم و درست است» ذخیره می‌شود.
-- **نیازمند رسیدگی:** همه موارد باز در یک صفحه — پرداخت بدون فروش، ردیف‌های تأییدنشده عکس، احتمال تکرار، اقساط معوق، فروش اقساطی بدون برنامه یا با جمع ناسازگار، چک سررسید‌رسیده و اقساط خودم — هر کدام با دکمه رفع سریع.
-- **سطل بازیافت:** حذف مشتری/کالا نرم است و تا ۳۰ روز از «سطل بازیافت» قابل بازگردانی است. مشتری دارای فروش یا پرداخت حذف نمی‌شود؛ برای تکراری‌ها از ادغام استفاده کنید.
-- **قفل دوره:** در صفحه «پورسانت من» هر ماه شمسی را می‌توان قفل کرد؛ هنگام ثبت تسویه هم اگر «ماه تسویه‌شده» را وارد کنید آن ماه خودکار قفل می‌شود. ویرایش/پرداخت/برگشت در ماه قفل، با پیام واضح رد می‌شود تا با باز کردن قفل و ثبت دلیل.
-- **بستن روز:** آخر شب جمع هر پوز را از برگه ته‌جمع وارد کنید؛ برنامه با پرداخت‌های ثبت‌شده همان روز مقایسه و اختلاف را نشان می‌دهد و موارد باز آن روز را فهرست می‌کند.
+## Development status
 
----
+Active single-user application; the accounting features are stable and covered by
+tests. The roadmap (partial line-level returns, `.xlsx` export, optional
+multi-user login, renaming the trust account from the UI) is tracked in
+`docs/development-roadmap.md`. Features that were never implemented are listed
+there instead of being claimed here.
 
-## ۱۲) محدودیت‌های نسخه اول
+## Security and privacy
 
-- نسخه دسکتاپ فعلاً فقط برای **ویندوز** ساخته شده و به‌روزرسانی خودکار ندارد؛ برای نسخه جدید، فایل نصب را دوباره اجرا کنید (داده‌ها باقی می‌مانند).
+- Local, single-user application: Django listens on `127.0.0.1` only; there is no
+  public endpoint and no cloud account.
+- `DEBUG` is off by default and `ALLOWED_HOSTS` is limited to localhost.
+- The session key is generated per installation (`data/secret_key.txt` or
+  `HESABDAR_SECRET_KEY`) — there is no fixed key in the repository.
+- The AI key and bot tokens live in the local database, are shown masked, are never
+  logged and can be excluded from backups.
+- The source, fixtures and tests contain no real name, phone, address, customer,
+  invoice or token. Card number, CVV2 and password are never requested or stored.
+- Report a vulnerability privately as described in [SECURITY.md](SECURITY.md).
 
-- تک‌کاربره و بدون ورود؛ روی شبکه به اشتراک نگذارید.
-- داده بین دستگاه‌ها همگام نمی‌شود؛ برای انتقال از پشتیبان ZIP استفاده کنید.
-- پردازش عکس همزمان با درخواست HTTP انجام می‌شود، پس برای هر صفحه چند ثانیه منتظر بمانید. دکمه «لغو» وسط درخواست وجود ندارد؛ بستن صفحه درخواست را رها می‌کند و چیزی در دفتر اصلی ثبت نمی‌شود.
-- برگشت فروش فقط کامل است؛ برگشت یک قلم کالا یا اصلاح مبلغ پس از پرداخت، محدودیت دارد و در بعضی حالت‌ها باید ابتدا پرداخت‌ها را برگشت دهید.
-- جدول اقساط بعد از ثبت پرداخت قابل تغییر نیست (برای جلوگیری از ناسازگاری).
-- سود/جریمه دیرکرد، تخفیف چندسطحی و فاکتور رسمی مالیاتی وجود ندارد.
-- خروجی Excel به‌صورت CSV است، نه xlsx.
-- ارسال پیامک/واتساپ خودکار انجام نمی‌شود؛ فقط متن آماده کپی می‌شود.
-- واحد پول در تنظیمات روی ورودی‌های جدید اثر دارد؛ اعداد ذخیره‌شده تبدیل نمی‌شوند.
-- کیفیت خواندن دست‌خط به مدل و نور عکس بستگی دارد؛ بازبینی انسانی الزامی است.
-- بدون AI، همه بخش‌های دستی و گزارش‌ها کار می‌کنند؛ فقط ورود از عکس، اسکن رسید، پیش‌نمایش ثبت سریع و بازنویسی یادآوری غیرفعال است. تشخیص گفتار مرورگر ممکن است بدون کلید AI متن را بنویسد، اما تبدیل متن به فاکتور همچنان به AI نیاز دارد.
-- ورودی صوتی به اجازه میکروفن و در برخی مرورگرها/WebView2 به قابلیت‌های سیستم و اینترنت وابسته است؛ اگر Web Speech در دسترس نباشد، صدا با مدل تبدیل گفتار سرویس AI پردازش می‌شود.
+## License
 
----
-
-## ۱۳) امنیت و حریم خصوصی
-
-- کلید API در UI ماسک است، در لاگ‌ها چاپ نمی‌شود و در پشتیبان پیش‌فرض حذف می‌شود.
-- رمز، CVV2 و شماره کامل کارت نه در فرم‌ها خواسته می‌شود و نه از عکس استخراج می‌شود؛ عکس رسید اختیاری است و باید بدون شماره کامل کارت باشد.
-- CSRF و تأیید صریح برای عملیات حساس فعال است.
-- تاریخچه تغییرات شامل مقدار قبل/بعد و منبع (دستی/هوش مصنوعی/سیستم) است.
-- فایل پشتیبان را در جای امن نگه دارید؛ خودش حاوی همه داده‌های مالی و عکس‌هاست.
+No license has been chosen yet, so the source is currently **all rights reserved**.
+A `LICENSE` file will be added once the owner selects a license (for example MIT or
+Apache-2.0); until then, do not redistribute the code.

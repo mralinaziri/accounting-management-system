@@ -23,3 +23,13 @@ build/
 dist/
 *.log
 .cloud-attachments/
+
+# --- local secrets (never commit) ---
+data/secret_key.txt
+*.pem
+*.key
+
+# --- local database backups (never publish) ---
+backups/
+*.sqlite3
+*.sqlite3-*

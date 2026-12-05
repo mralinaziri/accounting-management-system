@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time
-from decimal import Decimal
+from datetime import date, datetime, time, timedelta
 
 import jdatetime
 from django.utils import timezone
@@ -32,16 +31,6 @@ def normalize_digits(value: str) -> str:
     for index, digit in enumerate(ARABIC_DIGITS):
         text = text.replace(digit, str(index))
     return text.strip()
-
-
-def as_local(value: datetime | date | None = None) -> datetime:
-    if value is None:
-        return timezone.localtime()
-    if isinstance(value, date) and not isinstance(value, datetime):
-        return timezone.make_aware(datetime.combine(value, time(12, 0)))
-    if timezone.is_naive(value):
-        return timezone.make_aware(value)
-    return timezone.localtime(value)
 
 
 def to_jalali_date(value: date | datetime | None) -> jdatetime.date | None:
@@ -133,13 +122,6 @@ def parse_time(text: str | None) -> time:
     return time(12, 0)
 
 
-def parse_jalali_datetime(date_text: str | None, time_text: str | None = None) -> datetime | None:
-    parsed = parse_jalali_date(date_text)
-    if not parsed:
-        return None
-    return timezone.make_aware(datetime.combine(parsed, parse_time(time_text)))
-
-
 def jalali_month_range(anchor: date | None = None) -> tuple[date, date]:
     current = to_jalali_date(anchor or timezone.localdate())
     assert current is not None
@@ -156,16 +138,18 @@ def first_day_of_jalali_month(year: int, month: int) -> date:
 
 
 def commission_payout_date(value: date | datetime | None) -> date | None:
-    """پورسانت هر ماه، اول ماه دوم بعد پرداخت می‌شود.
+    """پورسانت هر ماه با یک ماه تأخیر، در پایان ماه بعد پرداخت می‌شود.
 
-    مثال: پورسانت آبان، اول دی. اگر مقدار ورودی فروش باشد، ماه فروش مبنا است.
+    مثال: پورسانت آذر پایان دی سررسید می‌شود؛ پورسانت آبان پایان آذر.
+    اگر مقدار ورودی فروش باشد، ماه فروش مبنا است.
     """
     current = to_jalali_date(value)
     if current is None:
         return None
+    # اول ماه بعد از ماه بعد، منهای یک روز = آخرین روز ماه بعد.
     total = current.year * 12 + (current.month - 1) + 2
     year, month = total // 12, total % 12 + 1
-    return first_day_of_jalali_month(year, month)
+    return first_day_of_jalali_month(year, month) - timedelta(days=1)
 
 
 def add_jalali_months(value: date, months: int) -> date:
@@ -181,9 +165,3 @@ def add_jalali_months(value: date, months: int) -> date:
         except ValueError:
             day -= 1
 
-
-def decimal_or_zero(value) -> Decimal:
-    try:
-        return Decimal(str(value))
-    except Exception:
-        return Decimal("0")

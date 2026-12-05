@@ -7,9 +7,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sqlite3
-from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -75,6 +75,39 @@ ACTIONS = {
 
 def available_actions() -> list[dict]:
     return [dict(spec, key=key) for key, spec in ACTIONS.items()]
+
+
+def _masked_database_path(value) -> str:
+    """مسیر کامل دیتابیس ماسک می‌شود؛ فقط نام فایل برای عیب‌یابی می‌ماند."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return f"<پوشه‌داده>/{Path(text).name}"
+
+
+def masked_snapshot(snapshot: dict) -> dict:
+    """نسخهٔ ارسالی به AI: مسیر دیتابیس و نام مشتریان ماسک می‌شوند.
+
+    تصویر اصلی برای نمایش در صفحه دست‌نخورده می‌ماند؛ فقط نسخهٔ ارسالی به
+    سرویس هوش مصنوعی پاک‌سازی می‌شود تا مسیر کاربر و نام مشتری‌ها بیرون نرود.
+    """
+    clone = copy.deepcopy(snapshot or {})
+    database = clone.get("database")
+    if isinstance(database, dict) and database.get("path"):
+        database["path"] = _masked_database_path(database["path"])
+    accounts = clone.get("accounts")
+    if isinstance(accounts, dict) and isinstance(accounts.get("mismatched"), list):
+        masked_items = []
+        for item in accounts["mismatched"]:
+            if not isinstance(item, dict):
+                masked_items.append(item)
+                continue
+            masked = dict(item)
+            sale = item.get("sale")
+            masked["customer"] = f"مشتری #{sale}" if sale else "مشتری"
+            masked_items.append(masked)
+        accounts["mismatched"] = masked_items
+    return clone
 
 
 def _db_path() -> Path:
@@ -551,7 +584,8 @@ def _system_prompt(profile: AiProfile, snapshot: dict) -> str:
         base += f"\nدستورالعمل اختصاصی کاربر: {extra}"
     return (
         f"{base}\nابزارهای مجاز:\n{tools}\n"
-        f"وضعیت سلامت فعلی (JSON):\n{json.dumps(snapshot, ensure_ascii=False, default=str)}"
+        "وضعیت سلامت فعلی (JSON):\n"
+        f"{json.dumps(masked_snapshot(snapshot), ensure_ascii=False, default=str)}"
     )
 
 

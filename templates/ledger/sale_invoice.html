@@ -10,13 +10,109 @@
 <body>
   <div class="toolbar">
     <button type="button" onclick="window.print()">چاپ فاکتور</button>
+    <a class="toolbar-link" href="{% url 'ledger:sale_invoice_pdf' sale.pk %}">دانلود PDF</a>
     <span>فاکتور #{{ sale.pk }} — {{ sale.customer.name }}</span>
+  </div>
+
+  {% if messages %}
+  <div class="flash">
+    {% for message in messages %}<div class="flash-{{ message.tags }}">{{ message }}</div>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="rubika-bar">
+    {% if rubika_ready %}
+      <form method="post" action="{% url 'ledger:sale_invoice_rubika' sale.pk %}">
+        {% csrf_token %}
+        <label for="rubika-chat-id">شناسه چت روبیکای این مشتری (chat_id)</label>
+        <input id="rubika-chat-id" name="chat_id" value="{{ sale.customer.rubika_chat_id }}" placeholder="مثلاً b0..." autocomplete="off">
+        <button type="submit">ساخت PDF و ارسال در روبیکا</button>
+        <span class="rubika-hint">مشتری باید یک بار به ربات شما در روبیکا پیام داده باشد تا chat_id داشته باشد.</span>
+      </form>
+      <form method="post" action="{% url 'ledger:sale_invoice_rubika_chats' sale.pk %}" class="rubika-discover">
+        {% csrf_token %}
+        <button type="submit">شناسه چت را از گفتگوهای ربات بگیر</button>
+        <span class="rubika-hint">خودکار از ربات می‌خواند؛ نیازی به کپی دستی chat_id نیست.</span>
+      </form>
+      {% if rubika_chats %}
+      <div class="rubika-chats">
+        <div class="rubika-hint">گفتگوهای تازهٔ ربات — چت مشتری «{{ sale.customer.name }}» را انتخاب کنید:</div>
+        <ul>
+          {% for chat in rubika_chats %}
+          <li>
+            <div class="rubika-chat-info">
+              <span class="rubika-chat-name">{{ chat.name|default:"چت بدون نام" }}</span>
+              <span class="rubika-chat-id" dir="ltr">{{ chat.chat_id }}</span>
+              {% if chat.text %}<span class="rubika-chat-text">{{ chat.text }}</span>{% endif %}
+            </div>
+            <form method="post" action="{% url 'ledger:sale_invoice_rubika' sale.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="chat_id" value="{{ chat.chat_id }}">
+              <button type="submit">ارسال فاکتور به این چت</button>
+            </form>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    {% else %}
+      <span>برای ارسال PDF در روبیکا، توکن ربات را در <a href="{% url 'ledger:settings' %}">تنظیمات</a> ذخیره کنید.</span>
+    {% endif %}
+  </div>
+
+  <div class="personal-bar">
+    <div class="personal-head">ارسال فاکتور از حساب شخصی روبیکا</div>
+    <div class="rubika-hint">روبیکا ارسال از حساب شخصی را با API نمی‌دهد؛ این مراحل فاکتور را برای فرستادن از حساب خودتان آماده می‌کند.</div>
+    <ol class="personal-steps">
+      <li>
+        {% if sale.customer.phone %}
+          <a class="personal-link" href="{% url 'ledger:sale_contact_vcard' sale.pk %}">ذخیرهٔ «{{ sale.customer.name }}» در مخاطبین</a>
+          <span class="rubika-chat-id" dir="ltr">{{ sale.customer.phone }}</span>
+          <span class="rubika-hint">فایل vCard را باز کنید تا شماره در مخاطبین گوشی ذخیره و در روبیکا هم دیده شود.</span>
+        {% else %}
+          <a class="personal-link" href="{% url 'ledger:customer_detail' sale.customer.pk %}">شمارهٔ مشتری را وارد کنید</a>
+          <span class="rubika-hint">بدون تلفن، مخاطب و ارسال از حساب شخصی ممکن نیست.</span>
+        {% endif %}
+      </li>
+      <li>
+        <a class="personal-link" href="{% url 'ledger:sale_invoice_pdf' sale.pk %}">ذخیرهٔ PDF فاکتور</a>
+        <span class="rubika-hint">فایل در پوشهٔ Downloads ذخیره می‌شود تا در روبیکا پیوست کنید.</span>
+      </li>
+      <li>
+        <a class="personal-link" href="{{ rubika_web }}" target="_blank" rel="noopener">باز کردن روبیکا</a>
+        <span class="rubika-hint">مخاطب را از مخاطبین انتخاب کنید و PDF را بفرستید.</span>
+      </li>
+      <li>
+        <textarea class="copy-box" id="invoice-caption" readonly rows="4">{{ invoice_caption }}</textarea>
+        <button type="button" class="copy-btn" data-copy-target="invoice-caption">کپی متن فاکتور</button>
+      </li>
+    </ol>
   </div>
 
   <main class="sheet{% if sale.items.all|length > 5 %} long{% endif %}">
     {% include "ledger/_invoice_copy.html" with filled=True %}
     {% include "ledger/_invoice_copy.html" with filled=False %}
   </main>
+
+  <script>
+    document.querySelectorAll(".copy-btn").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var box = document.getElementById(button.getAttribute("data-copy-target"));
+        if (!box) return;
+        box.select();
+        var done = function () {
+          button.textContent = "کپی شد";
+          setTimeout(function () { button.textContent = "کپی متن فاکتور"; }, 1500);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(box.value).then(done, function () { document.execCommand("copy"); done(); });
+        } else {
+          document.execCommand("copy");
+          done();
+        }
+      });
+    });
+  </script>
 
   {% if auto_print %}
   <script>

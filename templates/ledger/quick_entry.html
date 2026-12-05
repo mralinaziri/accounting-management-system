@@ -9,7 +9,7 @@
       {% csrf_token %}
       <h2 class="card-title">حرف بزنید یا مثل دفترچه بنویسید</h2>
       <p class="muted">
-        نمونه: «امروز خودم یه لباسشویی پاکشوما فروختم ۲۸ تومن به خانم احمدی، ۱۰ تومن کارت کشید پوز ملت ساعت ۵ عصر، بقیه ۲ تا قسط ماهانه»
+        هر متنی بنویسید؛ AI خودش تشخیص می‌دهد فروش است، پرداخت/دریافت، مشتری جدید یا چک، و اطلاعات را در جای درست می‌گذارد. نمونه: «امروز خودم یه لباسشویی پاکشوما فروختم ۲۸ تومن به خانم احمدی، ۱۰ تومن کارت کشید پوز ملت ساعت ۵ عصر، بقیه ۲ تا قسط ماهانه» یا «۲ میلیون از آقای کریمی گرفتم پوز ملت» یا «چک ۵ میلیونی شماره ۱۲۳۴ بانک ملت از خانم رضایی». همه‌چیز فقط بعد از تأیید شما ثبت می‌شود.
       </p>
       <div class="voice-box" id="voice-entry"
            data-transcribe-url="{% url 'ledger:voice_transcribe' %}"
@@ -48,6 +48,7 @@
         <li>هیچ چیزی را بدون تأیید شما ذخیره نمی‌کند.</li>
         <li>اگر مبلغ یا تعداد قسط مبهم باشد، هشدار نشان می‌دهد و تأیید نهایی با شماست.</li>
         <li>گفتار فقط به متن تبدیل می‌شود؛ سپس همان پیش‌نمایش تأیید را می‌بینید و بعد ثبت نهایی انجام می‌شود.</li>
+        <li>پرداخت یا چکی که در متن به فروش مشخصی اشاره نشده باشد، بدون اتصال به فروش ثبت می‌شود؛ بعداً از صفحه پرداخت‌ها می‌توانید وصل کنید.</li>
       </ul>
     </div>
   </div>
@@ -67,6 +68,41 @@
             <div class="alert alert-warn" style="margin-bottom:8px">{{ warning }}</div>
           {% endfor %}
         {% endif %}
+        {% if preview.kind == 'payment' %}
+        <dl class="kv">
+          <dt>نوع</dt><dd>پرداخت / دریافت</dd>
+          <dt>مشتری</dt><dd>{{ preview.customer_name|default:"مشتری ثبت سریع" }}</dd>
+          <dt>مبلغ</dt><dd>{{ preview.amount|toman }} {{ currency_label }} <small class="muted">({{ preview.amount_text|default:"—" }})</small></dd>
+          <dt>روش پرداخت</dt><dd>
+            {% if preview.payment_method == 'pos' %}کارت‌خوان{% elif preview.payment_method == 'cash' %}نقدی{% elif preview.payment_method == 'card_to_card' %}کارت‌به‌کارت{% elif preview.payment_method == 'cheque' %}چک{% elif preview.payment_method == 'transfer' %}انتقال{% endif %}
+            {% if preview.pos_name %} · {{ preview.pos_name }}{% endif %}
+          </dd>
+          <dt>فروش مرتبط</dt><dd>{{ preview.linked_sale_label|default:"بدون اتصال به فروش" }}</dd>
+          <dt>تاریخ و ساعت</dt><dd>{{ preview.date_text }}{% if preview.time_text %} — {{ preview.time_text }}{% endif %}</dd>
+          <dt>توضیحات</dt><dd>{{ preview.notes|default:"—" }}</dd>
+          {% if preview.confidence %}<dt>اطمینان AI</dt><dd>{{ preview.confidence }}</dd>{% endif %}
+        </dl>
+        {% elif preview.kind == 'cheque' %}
+        <dl class="kv">
+          <dt>نوع</dt><dd>چک دریافتی</dd>
+          <dt>مشتری</dt><dd>{{ preview.customer_name|default:"مشتری ثبت سریع" }}</dd>
+          <dt>مبلغ چک</dt><dd>{{ preview.amount|toman }} {{ currency_label }} <small class="muted">({{ preview.amount_text|default:"—" }})</small></dd>
+          <dt>شماره چک</dt><dd>{{ preview.cheque_number|default:"—" }}</dd>
+          <dt>بانک</dt><dd>{{ preview.bank_name|default:"—" }}</dd>
+          <dt>فروش مرتبط</dt><dd>{{ preview.linked_sale_label|default:"بدون اتصال به فروش" }}</dd>
+          <dt>تاریخ چک</dt><dd>{{ preview.due_date_text|default:"—" }}</dd>
+          <dt>توضیحات</dt><dd>{{ preview.notes|default:"—" }}</dd>
+          {% if preview.confidence %}<dt>اطمینان AI</dt><dd>{{ preview.confidence }}</dd>{% endif %}
+        </dl>
+        {% elif preview.kind == 'customer' %}
+        <dl class="kv">
+          <dt>نوع</dt><dd>مشتری جدید</dd>
+          <dt>نام</dt><dd>{{ preview.customer_name|default:"—" }}</dd>
+          <dt>تلفن</dt><dd>{{ preview.customer_phone|default:"—" }}</dd>
+          <dt>آدرس</dt><dd>{{ preview.address|default:"—" }}</dd>
+          <dt>توضیحات</dt><dd>{{ preview.notes|default:"—" }}</dd>
+        </dl>
+        {% else %}
         <dl class="kv">
           <dt>مشتری</dt><dd>{{ preview.customer_name|default:"—" }}</dd>
           <dt>فروشنده</dt><dd>{{ preview.seller_name|default:"—" }}{% if preview.is_self %} <span class="badge badge-brand">خودم</span>{% endif %}</dd>
@@ -91,6 +127,7 @@
           <dt>توضیحات</dt><dd>{{ preview.notes|default:"—" }}</dd>
           {% if preview.confidence %}<dt>اطمینان AI</dt><dd>{{ preview.confidence }}</dd>{% endif %}
         </dl>
+        {% endif %}
         <div class="actions" style="margin-top:14px">
           <form method="post">
             {% csrf_token %}

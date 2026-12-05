@@ -2,33 +2,41 @@
 <div class="copy {% if filled %}filled{% endif %}">
   <div class="copy-inner">
     <div class="invoice-head">
-      <div>
-        <div class="shop-name">{{ shop.store_name|default:"فروشگاه لوازم خانگی" }}</div>
-        <div class="shop-sub">فروش لوازم خانگی و لوازم برقی</div>
-        {% if shop.store_address %}<div class="shop-contact">{{ shop.store_address }}</div>{% endif %}
-        {% if shop.store_phone %}<div class="shop-contact">تلفن: <span class="ltr">{{ shop.store_phone }}</span></div>{% endif %}
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="#ffffff" opacity=".14"/><rect x="15" y="11" width="18" height="26" rx="3" fill="#ffffff"/><path d="M19 19h10M19 24h10" stroke="#123a63" stroke-width="2.2" stroke-linecap="round"/><circle cx="28.5" cy="30" r="2" fill="#123a63"/></svg>
+        </span>
+        <div class="brand-text">
+          <div class="shop-name">{{ shop.store_name|default:"فروشگاه لوازم خانگی" }}</div>
+          <div class="shop-sub">فروش لوازم خانگی و لوازم برقی</div>
+          {% if shop.store_address %}<div class="shop-contact">{{ shop.store_address }}</div>{% endif %}
+          {% if shop.store_phone %}<div class="shop-contact">تلفن: <span class="ltr">{{ shop.store_phone }}</span></div>{% endif %}
+        </div>
       </div>
       <div class="invoice-title">
-        <strong>فاکتور فروش</strong>
-        <div>صورت‌حساب فروش</div>
-        {% if filled %}
-        <div>شماره: <b>{{ sale.pk }}</b></div>
-        <div>تاریخ: <b>{{ sale.sale_datetime|jalali }}</b></div>
-        <div>ساعت: <b>{{ sale.sale_datetime|clock }}</b></div>
-        {% else %}
-        <div>شماره: ................</div>
-        <div>تاریخ: ................</div>
-        <div>ساعت: ................</div>
-        {% endif %}
+        <span class="doc-badge">{% if proforma %}پیش‌فاکتور{% else %}فاکتور فروش{% endif %}</span>
+        <div class="doc-sub">{% if proforma %}پیشنهاد قیمت و صورت‌حساب اولیه{% else %}صورت‌حساب فروش{% endif %}</div>
+        <div class="chips">
+          {% if filled %}
+          <span class="chip"><b>شماره</b>{% if proforma %}P-{% endif %}{{ sale.pk }}</span>
+          <span class="chip"><b>تاریخ</b>{{ sale.sale_datetime|jalali }}</span>
+          <span class="chip"><b>ساعت</b>{{ sale.sale_datetime|clock }}</span>
+          {% else %}
+          <span class="chip"><b>شماره</b>..........</span>
+          <span class="chip"><b>تاریخ</b>..........</span>
+          <span class="chip"><b>ساعت</b>..........</span>
+          {% endif %}
+        </div>
       </div>
     </div>
 
     <div class="meta-line">
-      <span class="copy-label">{% if filled %}نسخه خریدار{% else %}نسخه فروشنده — خالی برای تکمیل دستی{% endif %}</span>
-      <span>{% if filled %}کد خرید: {{ sale.pk }}{% else %}کد خرید: ................{% endif %}</span>
+      <span class="copy-label">{% if proforma %}نسخه مشتری{% elif filled %}نسخه خریدار{% else %}نسخه فروشنده — خالی برای تکمیل دستی{% endif %}</span>
+      <span>{% if filled %}کد خرید: {% if proforma %}P-{% endif %}{{ sale.pk }}{% else %}کد خرید: ................{% endif %}</span>
     </div>
 
     <div class="buyer-box">
+      <div class="box-title">مشخصات خریدار</div>
       <div class="buyer-grid">
         <div class="field-line wide"><b>نام خریدار:</b><span class="{% if not filled or not sale.customer.name %}empty{% endif %}">{% if filled %}{{ sale.customer.name }}{% endif %}</span></div>
         <div class="field-line"><b>کد ملی:</b><span class="{% if not filled or not sale.customer.national_code %}empty{% endif %}">{% if filled %}{{ sale.customer.national_code }}{% endif %}</span></div>
@@ -79,6 +87,12 @@
     </table>
 
     <div class="totals-row">
+      {% if proforma %}
+      <div class="payment-box">
+        <b>اعتبار پیش‌فاکتور:</b> ۳ روز از تاریخ صدور
+        <div style="margin-top:1mm">توضیحات: {{ sale.notes|default:"" }}</div>
+      </div>
+      {% else %}
       <div class="payment-box">
         <b>نحوه پرداخت:</b>
         <div class="checks">
@@ -90,28 +104,40 @@
         </div>
         <div style="margin-top:1mm">توضیحات: {% if filled %}{{ sale.notes|default:"" }}{% endif %}</div>
       </div>
+      {% endif %}
       <div class="totals-box">
         <div class="line"><span>جمع اقلام:</span><b>{% if filled %}{{ sale.items_subtotal|toman }}{% endif %}</b></div>
         <div class="line"><span>تخفیف فاکتور:</span><b>{% if filled %}{{ sale.invoice_discount|toman }}{% endif %}</b></div>
         <div class="line"><span>مبلغ نهایی:</span><b>{% if filled %}{{ sale.total_amount|toman }}{% endif %}</b></div>
+        {% if not proforma %}
         <div class="line"><span>پیش‌پرداخت:</span><b>{% if filled %}{{ sale.down_payment|toman }}{% endif %}</b></div>
         <div class="line"><span>پرداخت‌شده:</span><b>{% if filled %}{{ sale.paid_amount|toman }}{% endif %}</b></div>
         <div class="line"><span>مانده اقساط / بدهی:</span><b>{% if filled %}{{ sale.remaining_amount|toman }}{% endif %}</b></div>
-        <div class="line"><span>مبلغ قابل پرداخت:</span><b>{% if filled %}{{ sale.total_amount|toman }}{% endif %}</b></div>
+        {% endif %}
+        <div class="line grand"><span>مبلغ قابل پرداخت:</span><b>{% if filled %}{{ sale.total_amount|toman }}{% endif %}</b></div>
       </div>
     </div>
 
-    <div class="words">مبلغ به حروف: {% if filled %}{{ sale.total_amount|money_words }}{% endif %}</div>
+    <div class="words"><b>مبلغ به حروف:</b> {% if filled %}{{ sale.total_amount|money_words }}{% endif %}</div>
 
     <div class="terms">
+      {% if proforma %}
+      این پیش‌فاکتور سند فروش نیست و فقط برای اعلام قیمت و شرایط صادر شده است. قیمت‌ها تا ۳ روز از تاریخ صدور معتبر است و
+      پس از آن تابع نرخ روز فروشگاه خواهد بود. موجودی کالا و زمان تحویل هنگام قطعی‌شدن خرید تأیید می‌شود.
+      {% else %}
       شرایط و ضوابط: این فاکتور بر مبنای مقررات صنف لوازم خانگی صادر شده است. سلامت ظاهری و فیزیکی کالا هنگام تحویل بررسی شود.
       کالا تا ۷ روز در صورت سالم بودن پلمپ و بسته‌بندی، قابل بازگشت یا تعویض است. خدمات پس از فروش تابع شرایط کارت گارانتی است.
       این فاکتور با مهر و امضای فروشنده معتبر است.
+      {% endif %}
     </div>
 
     <div class="signatures">
+      {% if proforma %}
+      <div class="signature"><b>مهر و امضای فروشگاه:</b></div>
+      {% else %}
       <div class="signature"><b>امضای خریدار:</b></div>
       <div class="signature"><b>مهر و امضای فروشنده:</b></div>
+      {% endif %}
     </div>
   </div>
 </div>

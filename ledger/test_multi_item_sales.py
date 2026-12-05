@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import json
+from datetime import datetime, time
 from decimal import Decimal
 
 from django.apps import apps as django_apps
@@ -11,18 +12,24 @@ from django.test import TestCase
 from django.utils import timezone
 
 from .import_service import normalize_row
-from .models import AppSettings, Sale, SaleItem
+from .jalali import parse_jalali_date
+from .models import AppSettings, Sale
 from .services import create_sale, update_sale
 from .tests import LedgerTestCase
 from .views import _quick_preview
 
 
 class MultiItemSaleTests(LedgerTestCase):
+    # تاریخ ثابت تا نتیجهٔ تست به روز اجرا وابسته نباشد.
+    def weekday_sale_time(self):
+        day = parse_jalali_date("۱۴۰۴/۰۲/۱۰")
+        return timezone.make_aware(datetime.combine(day, time(12, 0)))
+
     def payload(self, **overrides):
         data = {
             "customer": self.customer,
             "seller": self.self_seller,
-            "sale_datetime": timezone.now(),
+            "sale_datetime": self.weekday_sale_time(),
             "payment_type": Sale.PaymentType.CASH,
             "status": Sale.Status.ACTIVE,
             "down_payment": Decimal("0"),
@@ -57,6 +64,7 @@ class MultiItemSaleTests(LedgerTestCase):
         self.assertEqual(sale.invoice_discount, Decimal("2000000.00"))
         self.assertEqual(sale.total_amount, Decimal("28000000.00"))
         self.assertEqual(sale.commission_base_amount, Decimal("28000000.00"))
+        # فروش خودم ۳٪ است، مستقل از روز هفته.
         self.assertEqual(sale.commission_amount, Decimal("840000.00"))
         first = sale.items.first()
         self.assertEqual(first.line_total, Decimal("19000000.00"))

@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import ai
+from .defaults import DEFAULT_OWNER_SELLER
 from .jalali import parse_jalali_date, parse_time
 from .models import (
     AppSettings,
@@ -25,7 +26,6 @@ from .services import (
     convert_currency,
     create_payment,
     create_sale,
-    duplicate_payment_exists,
     money,
     parse_amount_text,
     sale_duplicate_warning,
@@ -270,7 +270,7 @@ def _seller_for(row: ImportRow) -> Seller:
         if found:
             return found
     return Seller.objects.filter(is_self=True, active=True).first() or Seller.objects.create(
-        name="خودم", is_self=True
+        name=DEFAULT_OWNER_SELLER, is_self=True
     )
 
 

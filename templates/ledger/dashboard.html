@@ -1,20 +1,13 @@
 {% extends "base.html" %}
 {% load ledger_tags %}
 {% block title %}داشبورد | حساب‌درای شخصی{% endblock %}
-{% block page_title %}داشبورد{% endblock %}
+{% block page_title %}داشبورد روزانه و نبض فروش{% endblock %}
+{% block page_sub %} · نمای زنده فروش، پرداخت‌ها، چک‌ها و مانده پورسانت{% endblock %}
+{% block top_actions %}
+<a class="btn btn-sm" href="{% url 'ledger:payment_create' %}">ثبت پرداخت</a>
+<a class="btn btn-sm" href="{% url 'ledger:quick_entry' %}">⚡ ثبت سریع</a>
+{% endblock %}
 {% block content %}
-
-<div class="hero-note no-print">
-  <div>
-    <strong>امروز {{ today_label }}</strong>
-    <div class="muted">همه محاسبات این صفحه در بک‌اند و با Decimal انجام شده است.</div>
-  </div>
-  <div class="actions">
-    <a class="btn btn-primary" href="{% url 'ledger:sale_create' %}">ثبت فروش</a>
-    <a class="btn" href="{% url 'ledger:payment_create' %}">ثبت پرداخت</a>
-    <a class="btn btn-soft" href="{% url 'ledger:quick_entry' %}">🎙️ ثبت صوتی</a>
-  </div>
-</div>
 
 {% if backup_status.warning %}
 <div class="alert alert-danger no-print" style="margin-top:16px">
@@ -29,66 +22,95 @@
 {% endif %}
 
 {% if commission_reminder %}
-<div class="alert {% if commission_reminder.ready %}alert-warn{% else %}alert-info{% endif %} no-print" style="margin-top:16px">
-  <strong>یادآوری پورسانت {{ commission_reminder.label }}:</strong>
-  {{ commission_reminder.amount|toman }} {{ currency_label }}
-  {% if commission_reminder.ready %}
-    از <strong>{{ commission_reminder.due_date|jalali }}</strong> آماده دریافت است.
-  {% else %}
-    از <strong>{{ commission_reminder.due_date|jalali }}</strong> قابل دریافت می‌شود (اول ماه دوم بعد).
-  {% endif %}
-  <a href="{% url 'ledger:commission_statement' %}">صورت‌حساب و ثبت دریافت</a>
+<div class="banner {% if commission_reminder.ready %}warn{% endif %} no-print" style="margin-top:16px">
+  <div class="banner-main">
+    <span class="banner-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></span>
+    <div>
+      <p class="banner-title">پورسانت {{ commission_reminder.label }} — {{ commission_reminder.amount|toman }} {{ currency_label }}{% if commission_reminder.ready %} — از {{ commission_reminder.due_date|jalali }} آماده دریافت است{% else %} — از {{ commission_reminder.due_date|jalali }} قابل دریافت می‌شود{% endif %}</p>
+      <p class="banner-sub">پورسانت هر ماه، اول ماه بعد قابل دریافت است؛ ماه جاری تا پایان ماه یادآوری نمی‌شود.</p>
+    </div>
+  </div>
+  <a class="btn btn-primary" href="{% url 'ledger:commission_statement' %}">صورت‌حساب و ثبت دریافت</a>
 </div>
 {% endif %}
 
-<div class="card no-print" style="margin-top:16px">
-  <div class="card-head">
-    <div>
-      <h2 class="card-title">☎ پیگیری وصول امروز</h2>
-      <div class="card-sub">{{ followup_queue.counts.calls }} تماس در صف · {{ followup_queue.counts.promise }} وعده امروز/بدقولی · {{ followup_queue.counts.overdue }} معوق</div>
-    </div>
-    <a class="btn btn-sm btn-primary" href="{% url 'ledger:followup_queue' %}">باز کردن صف تماس</a>
+{% if is_seller_mode %}
+<div class="alert alert-info no-print" style="margin-top:16px">
+  <strong>حالت فروشندهٔ پورسانتی.</strong> مبلغ هر فاکتور متعلق به فروشگاه است و «درآمد شخصی شما» نیست؛ پول مشتری‌ها هم به حساب فروشگاه می‌رود. درآمد شما فقط پورسانت است:
+  فروش همکاران و فروش خودم در روزهای عادی {{ other_rate|percent }}، فروش خودم در روز جمعه {{ self_rate|percent }}.
+</div>
+<div class="grid grid-3" style="margin-top:16px">
+  <div class="card stat">
+    <div class="stat-label">فروش ثبت‌شدهٔ من این ماه</div>
+    <div class="stat-value">{{ my_month_total|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">گردش فروش فروشگاه · {{ my_month_count }} فاکتور</div>
   </div>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>اولویت</th><th>مشتری</th><th>قسط / مبلغ</th><th>وضعیت</th><th>آخرین پیگیری</th><th></th></tr></thead>
-      <tbody>
-      {% for row in followup_queue.calls|slice:":5" %}
-        <tr>
-          <td><span class="badge {% if row.priority == 0 %}badge-danger{% elif row.priority == 1 %}badge-warn{% else %}badge-brand{% endif %}">{{ row.priority_label }}</span></td>
-          <td><a href="{% url 'ledger:customer_detail' row.customer.pk %}">{{ row.customer.name }}</a>{% if row.phone %}<br><small class="ltr">{{ row.phone }}</small>{% endif %}</td>
-          <td>قسط {{ row.installment.number }}<br><small class="numeric">{{ row.remaining|toman }} {{ currency_label }}</small></td>
-          <td>{% if row.priority == 0 %}وعده {{ row.promise_date|jalali }}{% elif row.days_late %}{{ row.days_late }} روز تأخیر{% else %}سررسید {{ row.installment.due_date|jalali }}{% endif %}</td>
-          <td>{% if row.last_followup %}{{ row.last_followup.get_result_display }}<br><small>{{ row.last_followup.followed_at|jalali_datetime }}</small>{% else %}<span class="muted">ثبت نشده</span>{% endif %}</td>
-          <td><a class="btn btn-sm" href="{% url 'ledger:followup_queue' %}?installment={{ row.installment.pk }}">تماس</a></td>
-        </tr>
-      {% empty %}<tr><td colspan="6" class="empty">امروز تماس اولویتی وجود ندارد.</td></tr>{% endfor %}
-      </tbody>
-    </table>
+  <div class="card stat warn">
+    <div class="stat-label">کل {{ trust_account_name|default:"حساب امانی" }}</div>
+    <div class="stat-value">{{ account_owed_total|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">
+      پورسانت سررسیده و پرداخت‌نشده: {{ account_due_commission|toman }} · پورسانت برج پرداخت‌نشده: {{ account_legacy_outstanding|toman }} · طلب من از این حساب: {{ trust_summary.owed|toman }}
+      <br><a href="{% url 'ledger:trust_account' %}">مشاهدهٔ حساب کتاب</a>
+    </div>
+  </div>
+  <div class="card stat accent">
+    <div class="stat-label">پورسانت من این ماه</div>
+    <div class="stat-value">{{ my_month_commission|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">این تنها درآمد شخصی شماست؛ اول ماه بعد قابل دریافت می‌شود.</div>
   </div>
 </div>
-
-<div class="grid grid-4" style="margin-top:16px">
+{% else %}
+<div class="grid grid-3" style="margin-top:16px">
   <div class="card stat">
-    <div class="stat-label">فروش امروز</div>
+    <div class="stat-label">دریافتی امروز فروشگاه</div>
+    <div class="stat-value">{{ paid_today_total|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">پرداخت‌های نقدی/پوز/چک واریزشده</div>
+  </div>
+  <div class="card stat warn">
+    <div class="stat-label">بدهی مشتریان</div>
+    <div class="stat-value">{{ customer_debt_total|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">مانده فروش‌ها منهای پرداخت‌های ثبت‌شده</div>
+  </div>
+  <div class="card stat accent">
+    <div class="stat-label">پورسانت فروشندگان (بدهی فروشگاه)</div>
+    <div class="stat-value">{{ commission.net|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">پرداخت‌شده: {{ commission.paid|toman }} · مانده: {{ commission.unpaid|toman }}</div>
+  </div>
+</div>
+{% endif %}
+
+<div class="grid grid-3" style="margin-top:16px">
+  <div class="card stat">
+    <div class="stat-head">
+      <div class="stat-label">{% if is_seller_mode %}فروش کل فروشگاه امروز{% else %}فروش امروز فروشگاه{% endif %}</div>
+      <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
+    </div>
     <div class="stat-value">{{ today_sales_total|toman }} <small>{{ currency_label }}</small></div>
     <div class="stat-note">{{ today_sales_count }} فاکتور</div>
   </div>
   <div class="card stat accent">
-    <div class="stat-label">فروش این ماه</div>
+    <div class="stat-head">
+      <div class="stat-label">{% if is_seller_mode %}فروش کل فروشگاه این ماه{% else %}فروش این ماه فروشگاه{% endif %}</div>
+      <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 3 5-6 4 4"/><path d="M3 21h18"/></svg></span>
+    </div>
     <div class="stat-value">{{ month_sales_total|toman }} <small>{{ currency_label }}</small></div>
     <div class="stat-note">از ابتدای {{ month_label }}</div>
   </div>
-  <div class="card stat">
-    <div class="stat-label">وصول امروز</div>
-    <div class="stat-value">{{ today_collected|toman }} <small>{{ currency_label }}</small></div>
-    <div class="stat-note">این ماه: {{ month_collected|toman }}</div>
-  </div>
   <div class="card stat warn">
-    <div class="stat-label">مانده طلب پورسانت من</div>
-    <div class="stat-value">{{ commission.payable|toman }} <small>{{ currency_label }}</small></div>
-    <div class="stat-note">دریافت‌شده: {{ commission.settled|toman }}</div>
+    <div class="stat-head">
+      <div class="stat-label">مانده طلب پورسانت من</div>
+      <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/><path d="M16.5 14.5h.01"/></svg></span>
+    </div>
+    <div class="stat-value">{{ commission.unpaid|toman }} <small>{{ currency_label }}</small></div>
+    <div class="stat-note">پرداخت‌شده: {{ commission.paid|toman }}</div>
   </div>
+</div>
+
+<div class="grid grid-4" style="margin-top:16px">
+  <div class="card stat"><div class="stat-label">پورسانت ایجادشده</div><div class="stat-value">{{ commission.earned|toman }}</div><div class="stat-note">مجموع همه فروش‌ها</div></div>
+  <div class="card stat warn"><div class="stat-label">پورسانت سررسیدشده</div><div class="stat-value">{{ commission.due|toman }}</div><div class="stat-note">پرداخت‌نشدهٔ آن: {{ commission.due_unpaid|toman }}</div></div>
+  <div class="card stat accent"><div class="stat-label">پورسانت پرداخت‌شده</div><div class="stat-value">{{ commission.paid|toman }}</div><div class="stat-note">با سند دریافت ثبت شده</div></div>
+  <div class="card stat"><div class="stat-label">پورسانت پرداخت‌نشده</div><div class="stat-value">{{ commission.unpaid|toman }}</div><div class="stat-note"><a href="{% url 'ledger:commission_statement' %}">ریز و وضعیت هر فروش</a></div></div>
 </div>
 
 <div class="grid grid-2" style="margin-top:16px">

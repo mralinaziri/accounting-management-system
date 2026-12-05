@@ -9,7 +9,6 @@ import tempfile
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Iterable
 
 from django.conf import settings
 from django.db import connections
@@ -198,12 +197,18 @@ def _zip_payload(include_ai_key: bool = False, reason: str = "manual") -> bytes:
         if not include_ai_key:
             conn = sqlite3.connect(temp_path)
             try:
-                # A brand-new database may not have the table yet.
-                try:
-                    conn.execute("UPDATE ledger_aiprofile SET api_key = ''")
-                    conn.commit()
-                except sqlite3.OperationalError:
-                    pass
+                # A brand-new database may not have these tables yet.
+                for statement in (
+                    "UPDATE ledger_aiprofile SET api_key = ''",
+                    "UPDATE ledger_appsettings SET rubika_token = ''",
+                    "UPDATE ledger_appsettings SET telegram_token = ''",
+                    "UPDATE ledger_appsettings SET bale_token = ''",
+                ):
+                    try:
+                        conn.execute(statement)
+                        conn.commit()
+                    except sqlite3.OperationalError:
+                        pass
             finally:
                 conn.close()
 
@@ -226,7 +231,7 @@ def _zip_payload(include_ai_key: bool = False, reason: str = "manual") -> bytes:
                 "پشتیبان حساب‌درای شخصی\n"
                 f"تاریخ ساخت: {timezone.localtime():%Y-%m-%d %H:%M}\n"
                 f"دلیل: {REASON_LABELS.get(meta['reason'], meta['reason'])}\n"
-                f"کلید هوش مصنوعی: {'حذف نشده' if include_ai_key else 'حذف شده'}\n"
+                f"کلید هوش مصنوعی و توکن روبیکا: {'حذف نشده' if include_ai_key else 'حذف شده'}\n"
                 "این فایل با SQLite Online Backup API ساخته شده است.\n",
             )
     return buffer.getvalue()

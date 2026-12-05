@@ -9,6 +9,12 @@
 <a class="btn btn-sm" href="{% url 'ledger:report_export' %}?{% querystring table='installments' %}">CSV اقساط</a>
 {% endblock %}
 {% block content %}
+{% if app_settings.is_seller_mode %}
+<div class="alert alert-info no-print" style="margin-bottom:16px">
+  <strong>حالت فروشندهٔ پورسانتی:</strong> «جمع فروش» در این گزارش‌ها گردش فروش فروشگاه است و درآمد شخصی شما نیست.
+  درآمد شما را در ستون‌های پورسانت و صفحهٔ <a href="{% url 'ledger:commission_statement' %}">پورسانت من</a> ببینید.
+</div>
+{% endif %}
 <div class="card">
   <form method="get" class="filters">
     <div class="field"><label>از تاریخ</label><input name="from" value="{{ request.GET.from }}" placeholder="۱۴۰۳/۰۱/۰۱"></div>
