@@ -1,5 +1,12 @@
 # Hesabdar — Accounting Management System for Appliance Stores
 
+🌐 **Product page:** <https://mralinaziri.github.io/accounting-management-system/> (Persian RTL, source in `docs/index.html`)
+
+The page is published by GitHub Actions (`.github/workflows/pages.yml`). Set
+**Settings → Pages → Build and deployment → Source** to **GitHub Actions** once;
+after that every push to `main` that changes `docs/` republishes the page, and it
+can also be triggered by hand from the Actions tab (`Pages` → *Run workflow*).
+
 [![CI](https://github.com/mralinaziri/accounting-management-system/actions/workflows/ci.yml/badge.svg)](https://github.com/mralinaziri/accounting-management-system/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3da639.svg)](LICENSE)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab.svg)](https://www.python.org/)
